@@ -6,7 +6,7 @@ zcode-pet 是一个 ZCode 插件，带着一只独立的 Electron 小应用：�
 
 ## 安装
 
-只需要 ZCode 和 macOS（Apple 芯片）。不用 Node，也不用 npm。
+只需要 ZCode 和 macOS 13 或更高版本（Apple 芯片）。不用 Node，也不用 npm。
 
 1. ZCode → 设置 → 插件 → 发现，在「插件市场」一栏填入 `Kevinzzz6/zcode-pet`（也接受仓库的完整网址），点「添加插件市场」，确认风险提示。
 2. 在「市场插件」里安装 `zcode-pet`，然后重启 ZCode。插件第一次加载时如果 ZCode 询问是否启用 `zcode-pet`，选允许。
@@ -20,7 +20,9 @@ zcode plugins install zcode-pet@zcode-pet-marketplace
 
 这个仓库本身就是插件市场：`marketplace.json` 列出唯一的插件，插件在 `plugins/zcode-pet/`，桌宠程序就在里面。
 
-**第一次启动要联网等一会儿。** 插件带着桌宠程序，但不带着运行它的 Electron（解压后 282 MB）。所以 ZCode 第一次启动这个插件时会下载一次 Electron `41.10.7`（约 110 MB），核对它的 SHA-256 之后才使用，解压到 `~/.zcode-pet/runtime/`。桌宠在那之后才出现，之前什么都不显示。下载失败就下次启动 ZCode 再试。这一步只发生一次，其余时候不联网。
+**第一次启动要联网等一会儿。** 插件带着桌宠程序，但不带着运行它的 Electron（解压后 259 MB）。所以 ZCode 第一次启动这个插件时会下载一次 Electron `45.6.1`（约 115 MB），核对它的 SHA-256 之后才使用，解压到 `~/.zcode-pet/runtime/`。桌宠在那之后才出现，之前什么都不显示。下载失败就下次启动 ZCode 再试。这一步只发生一次，其余时候不联网。
+
+换了 Electron 版本的更新会再下载一次（从 0.2.0 或更早的版本升上来就是）。旧的那份留在 `~/.zcode-pet/runtime/` 里，可以删。
 
 之后她随 ZCode 一起出现、一起退出。
 
@@ -28,7 +30,7 @@ zcode plugins install zcode-pet@zcode-pet-marketplace
 
 在 ZCode 里卸载插件并移除市场（设置 → 插件 → 已安装 → `zcode-pet` → 卸载，再到「发现」里移除 `zcode-pet-marketplace`），然后重启 ZCode。
 
-卸载不会动 `~/.zcode-pet`。想收回磁盘空间就把它删掉：里面有约 282 MB 的 Electron，设置和位置也在里面。
+卸载不会动 `~/.zcode-pet`。想收回磁盘空间就把它删掉：里面有约 259 MB 的 Electron，设置和位置也在里面。
 
 ## 设置
 
@@ -66,7 +68,7 @@ ZCode 按可见正文估出来的实时速度，只有和这一轮已完成请�
 
 ## 平台支持
 
-目前只支持 macOS（Apple 芯片）。
+目前只支持 macOS 13 或更高版本（Apple 芯片），和 ZCode 自己的要求一样。
 
 其他系统上插件可以装，但不会去下载 Electron，桌宠不出现，ZCode 的扩展日志里会有一行说明。Windows 和 Linux 的桌宠窗口代码还在，但没有在插件市场这种装法下验证过，也没有为它们准备 Electron：Linux 上 Wayland 不能让应用自己摆放窗口，也做不到“透明处穿透、不透明处可点”。
 
@@ -84,7 +86,7 @@ zcode-pet 是从 [ZCode Canvas](https://github.com/Kevinzzz6/zcode-canvas) 的�
 
 ## 开发
 
-需要 Node.js 20 或更高版本。
+需要 Node.js 20 或更高版本。`electron` 这个开发依赖只为类型定义而装：它自己声明要 Node 22.12 以上，更低的版本上安装时会多一条版本警告，不影响使用。
 
 ```sh
 npm ci
@@ -110,7 +112,7 @@ npm run pet -- uninstall [--purge]
 
 ### 换一个 Electron 版本
 
-改 `src/plugin/runtime.ts` 里 `RUNTIME` 的版本号和 SHA-256（取自该版本发布的 `SHASUMS256.txt`），再用 `ZCODE_PET_LIVE=1 npm test` 核对。Electron 按版本号各放一个文件夹：已经装过旧版 Electron 的机器会再下载一次，旧的那份留在 `~/.zcode-pet/runtime/`，可以删。
+改 `src/plugin/runtime.ts` 里 `RUNTIME` 的版本号和 SHA-256（取自该版本发布的 `SHASUMS256.txt`），把 `package.json` 里的开发依赖 `electron` 升到同一个大版本（只用它的类型定义），再用 `ZCODE_PET_LIVE=1 npm test` 核对。Electron 按版本号各放一个文件夹：已经装过旧版 Electron 的机器会再下载一次，旧的那份留在 `~/.zcode-pet/runtime/`，可以删。
 
 ## 致谢
 
