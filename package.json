@@ -1,0 +1,24 @@
+{
+  "name": "zcode-pet",
+  "version": "0.2.0",
+  "description": "A desktop pet for ZCode that shows what the agent is doing and how fast it writes, without modifying ZCode.",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "node --import tsx --test test/*.test.ts",
+    "pet": "node dist/cli.js"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.4",
+    "electron": "^41.0.3",
+    "esbuild": "^0.28.2",
+    "tsx": "^4.23.15",
+    "typescript": "^5.9.3"
+  }
+}

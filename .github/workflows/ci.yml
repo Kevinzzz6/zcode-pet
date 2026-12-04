@@ -1,0 +1,28 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  check:
+    # The pet runs on macOS with Apple silicon; the Electron is fetched for that machine only, and
+    # the tests of that fetching (test/runtime.test.ts) run only there.
+    runs-on: macos-latest
+    env:
+      # electron is here for its type definitions alone: nothing runs it in CI.
+      ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      # The plugin under plugins/zcode-pet is committed as built, and that is what ZCode runs: so
+      # what is committed must be what the sources build to.
+      - run: npm run build
+      - run: git diff --exit-code --stat -- plugins marketplace.json

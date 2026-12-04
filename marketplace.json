@@ -1,0 +1,16 @@
+{
+  "name": "zcode-pet-marketplace",
+  "description": "The marketplace this repository is: one plugin, the zcode-pet desktop pet, built in place under plugins/. To install, add this repository in ZCode as a marketplace and install zcode-pet from it.",
+  "owner": {
+    "name": "zcode-pet"
+  },
+  "plugins": [
+    {
+      "name": "zcode-pet",
+      "version": "0.2.0",
+      "source": "./plugins/zcode-pet",
+      "description": "Desktop pet for ZCode: tells the pet app when a card waits for you, which conversation is focused and how fast it is being written.",
+      "category": "productivity"
+    }
+  ]
+}

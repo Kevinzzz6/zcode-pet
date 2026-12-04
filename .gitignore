@@ -1,0 +1,8 @@
+node_modules/
+dist/
+*.log
+*.tgz
+.DS_Store
+
+# 设计说明只留在本地，不随仓库发布
+docs/design.md
