@@ -1,6 +1,6 @@
 {
   "name": "zcode-pet",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "A desktop pet for ZCode that shows what the agent is doing and how fast it writes, without modifying ZCode.",
   "license": "MIT",
   "private": true,
