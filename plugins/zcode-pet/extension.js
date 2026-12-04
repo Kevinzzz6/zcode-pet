@@ -24,7 +24,7 @@ import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 var RUNTIME = {
   /** The Electron the app is built and tried with. */
-  electron: "41.10.7",
+  electron: "45.6.1",
   /**
    * The SHA-256 of the archive Electron publishes for each machine, from its SHASUMS256.txt. An
    * archive counts for what it is only as far as it matches this, wherever it was had from. To
@@ -32,7 +32,7 @@ var RUNTIME = {
    * SHASUMS256.txt, and run the tests with ZCODE_PET_LIVE=1 to have them check both.
    */
   sha256: {
-    "darwin-arm64": "7497a1f398c7bcac208fce96c73d297b1d63924624361a1a21930cd666cc4bbc"
+    "darwin-arm64": "dc75a922132e76691ab5fbbbd35c57faf0f584752ceb047cdb1cd207b3711eec"
   },
   /** Where the archive is had from, in order; {v} is the version. */
   origins: [
@@ -40,7 +40,7 @@ var RUNTIME = {
     "https://npmmirror.com/mirrors/electron/{v}/"
   ],
   /** About how large the archive is: for the log only. */
-  megabytes: 110,
+  megabytes: 115,
   /** An attempt that gets no bytes for this long is given up, for the next origin. */
   stallMs: 3e4,
   /** A staging folder that says who made it, and does not for this long, is nobody's. */

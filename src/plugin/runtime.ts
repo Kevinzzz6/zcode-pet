@@ -1,5 +1,5 @@
 // The Electron that runs the pet app. The plugin carries the app (plugins/zcode-pet/app) but not
-// the 282 MB that runs it: a repository would not hold a file that size. So the first time a
+// the 259 MB that runs it: a repository would not hold a file that size. So the first time a
 // machine needs it, this downloads Electron's own archive for that machine, checks it against the
 // sum pinned here, unpacks it under the pet's home and keeps it there. Node, no electron imports:
 // the extension (src/plugin/extension.ts) and the CLI (src/cli/index.ts) both call it, and the
@@ -13,7 +13,7 @@ import { pipeline } from "node:stream/promises";
 
 export const RUNTIME = {
   /** The Electron the app is built and tried with. */
-  electron: "41.10.7",
+  electron: "45.6.1",
   /**
    * The SHA-256 of the archive Electron publishes for each machine, from its SHASUMS256.txt. An
    * archive counts for what it is only as far as it matches this, wherever it was had from. To
@@ -21,7 +21,7 @@ export const RUNTIME = {
    * SHASUMS256.txt, and run the tests with ZCODE_PET_LIVE=1 to have them check both.
    */
   sha256: {
-    "darwin-arm64": "7497a1f398c7bcac208fce96c73d297b1d63924624361a1a21930cd666cc4bbc",
+    "darwin-arm64": "dc75a922132e76691ab5fbbbd35c57faf0f584752ceb047cdb1cd207b3711eec",
   } as Record<string, string>,
   /** Where the archive is had from, in order; {v} is the version. */
   origins: [
@@ -29,7 +29,7 @@ export const RUNTIME = {
     "https://npmmirror.com/mirrors/electron/{v}/",
   ],
   /** About how large the archive is: for the log only. */
-  megabytes: 110,
+  megabytes: 115,
   /** An attempt that gets no bytes for this long is given up, for the next origin. */
   stallMs: 30_000,
   /** A staging folder that says who made it, and does not for this long, is nobody's. */

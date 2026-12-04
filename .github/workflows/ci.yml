@@ -9,10 +9,9 @@ jobs:
   check:
     # The pet runs on macOS with Apple silicon; the Electron is fetched for that machine only, and
     # the tests of that fetching (test/runtime.test.ts) run only there.
+    # The electron package is installed for its type definitions alone: it fetches its binary only
+    # when something requires it, and nothing in CI does.
     runs-on: macos-latest
-    env:
-      # electron is here for its type definitions alone: nothing runs it in CI.
-      ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

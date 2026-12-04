@@ -133,7 +133,7 @@ test("uninstall removes the plugin with --force before the marketplace, and keep
   ]);
   assert.match(result.stdout, /removed zcode-pet@zcode-pet-marketplace/);
   assert.ok(existsSync(join(s.pet, "config.json")), "settings are kept without --purge");
-  assert.ok(existsSync(runtimeDir(s.pet)), "so is the Electron, 282 MB of it");
+  assert.ok(existsSync(runtimeDir(s.pet)), "so is the Electron, 259 MB of it");
   assert.match(result.stdout, /The Electron is still in/, "and that is said");
 });
 
