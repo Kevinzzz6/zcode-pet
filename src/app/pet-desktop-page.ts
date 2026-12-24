@@ -1,6 +1,8 @@
 // The pet page (pet-desktop.html): the shared display filling the pet app's window.
 // The main process places and moves the window and decides when it takes clicks; this page only
-// says what is under the cursor (her picture or her bubble, or nothing) and when she is dragged.
+// says what is under the cursor (her picture or her bubble, or nothing), when she is dragged, and
+// when she is right-clicked.
+import { mountSessions } from "./session-page.ts";
 import { decodePet } from "../shared/pet.ts";
 import { createPetDisplay } from "./pet-display.ts";
 
@@ -8,17 +10,23 @@ import { createPetDisplay } from "./pet-display.ts";
 interface PetPageApi {
   get(): Promise<unknown>;
   onUpdate(listener: (payload: unknown) => void): void;
+  onNotice(listener:(message:string)=>void):void;
   onFacing(listener: (left: boolean) => void): void;
   onHover(listener: (on: boolean) => void): void;
   onProbe(listener: (x: number, y: number) => void): void;
   pointer(report: unknown): void;
   drag(kind: "start" | "move" | "end"): void;
+  details(): void;
+  jump(agent: string, id: string): Promise<import("../shared/session.ts").JumpResult>;
+  sessions(): Promise<import("../shared/session.ts").SessionRow[]>;
+  menu(): void;
   log(message: string): void;
 }
 
 const api = (window as unknown as { zcodePet?: PetPageApi }).zcodePet;
 
-if (api) {
+if (api && location.hash === "#sessions") mountSessions(api);
+else if (api) {
   const log = (message: string) => { try { api.log(message); } catch { /* Nowhere left to report. */ } };
   try {
     // The bubble's colors follow the system's light or dark appearance.
@@ -34,7 +42,7 @@ if (api) {
       start: () => api.drag("start"),
       move: () => api.drag("move"),
       drop: () => api.drag("end"),
-    }, log);
+    }, log, () => api.details());
 
     let facing = false;
     let last = { x: -1, y: -1 };
@@ -52,6 +60,7 @@ if (api) {
       const view = decodePet(payload);
       if (view && display.update(view)) layout();
     };
+    api.onNotice(message=>display.notice(message));
     api.onUpdate((payload) => { try { show(payload); } catch (error) { log(`update: ${String(error)}`); } });
     api.onFacing((left) => { try { facing = left; layout(); } catch (error) { log(`facing: ${String(error)}`); } });
     api.onHover((on) => display.hover(on));
@@ -75,6 +84,12 @@ if (api) {
         report();
       } catch (error) { log(`pointer: ${String(error)}`); }
     }, { passive: true });
+    // A right-click on her, or on her bubble: her menu, where the cursor is. The page only gets the
+    // click where she is: elsewhere the window lets it through (see pet-pointer.ts).
+    addEventListener("contextmenu", (event) => {
+      event.preventDefault();
+      try { api.menu(); } catch (error) { log(`menu: ${String(error)}`); }
+    });
   } catch (error) {
     log(`page: ${String(error)}`);
   }

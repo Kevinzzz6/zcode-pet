@@ -1,6 +1,6 @@
-// The pet's speed readout: output tokens per second of a main session's current turn. Pure, no
-// node or DOM imports: tested against recorded log lines and usage rows. Three inputs, all ZCode
-// internals:
+// The pet's speed readout: output tokens per second, every main session's current turn added up.
+// Pure, no node or DOM imports: tested against recorded log lines and usage rows. Three inputs, all
+// ZCode internals:
 //
 // - ZCode's JSONL event log, the one pet-state.ts follows: when a main session's turn starts and
 //   ends, when each of its model requests finishes, and when each request's first token came.
@@ -19,9 +19,11 @@
 // streams; otherwise the pace of the turn's requests finished so far or, before the first one
 // finishes, the session's recent pace. Once the turn ends its figure is exact.
 //
-// A figure is only ever shown where it cannot be taken for another conversation's: the focused
-// one's, or, while ZCode has not said which that is, the only one running. Otherwise the pet just
-// says how many are running ("在忙 · 2").
+// What the bubble shows is the sum of every conversation's figure for the turn it is on or, for the
+// twelve seconds after it ended, its exact one: two conversations writing at 50 make 100. The
+// conversation focused in ZCode only matters for the figure the pointer brings back (TpsView.last).
+// With several conversations running and nothing to show for any, the pet only says how many are
+// running ("在忙 · 2").
 
 /** One model request, as `model_usage` records it. Times are epoch ms. */
 export interface UsageRow {
@@ -53,6 +55,8 @@ export interface PetTps {
   phase: TpsPhase;
   /** Output tokens per second; null while there is nothing to go on. */
   value: number | null;
+  /** How many conversations' figures are added up; left out when it is one. */
+  sessions?: number;
   /** Final readings only: the turn's average wait for a request's first token, in ms, when known. */
   wait?: number;
   /** No request was seen writing (see BURST_RATE): timed from their start, the figure includes waiting. */
@@ -63,15 +67,15 @@ export interface PetTps {
 export interface TpsViewer {
   id: string;
   /**
-   * The conversation open there: a session id; null when none is (ZCode's start page); undefined
-   * while ZCode has not said, as an older ZCode never does.
+   * The conversation open there, which `last` is kept for: a session id; null when none is (ZCode's
+   * start page); undefined while ZCode has not said, as an older ZCode never does.
    */
   viewing?: string | null;
 }
 
 /** What one viewer shows. */
 export interface TpsView {
-  /** The figure in the bubble; null when there is none to show for certain. */
+  /** The figure in the bubble, every conversation's added up; null when there is none to show. */
   reading: PetTps | null;
   /** With no figure shown: how many main conversations are running ("在忙 · 2"), else 0. */
   busy: number;
@@ -329,14 +333,15 @@ interface TpsOptions {
 
 /**
  * Follows every main session's open turn, and the finished ones while their exact figure is shown.
- * Each viewer is shown the conversation focused in ZCode, if it has a turn running or just finished;
- * while ZCode has not said which that is, the one turn running, or the one that just finished.
- * Usage rows are read only for turns some viewer shows (or, for `last`, that just finished), and
- * only after the log said something changed.
+ * Every viewer is shown the same reading, all their figures added up (see `total`); the pointer
+ * brings back the figure of the conversation focused there (`last`). Usage rows are read only while
+ * some viewer shows the pet, and only after the log said something changed.
  */
 export function createTpsTracker(timing: TpsTiming = TPS_TIMING, { onCompare }: TpsOptions = {}) {
   const turns = new Map<string, Turn>();
   let seq = 0;
+  /** The conversations in the reading shown, and its number: another set of them is another reading. */
+  let combo: { key: string; id: number } = { key: "", id: 0 };
   /** Each session's latest exact figure, for TpsView.last; kept in memory only. */
   const lastFinals = new Map<string, PetTps>();
   /** Exact figures of finished turns, from ZCode's own metrics: the next turn's warmup. */
@@ -518,15 +523,39 @@ export function createTpsTracker(timing: TpsTiming = TPS_TIMING, { onCompare }: 
     return { turn: turn.seq, phase: from === "warmup" ? "warmup" : "live", value };
   }
 
-  /** Without word from ZCode: the one turn running, or else the latest that just finished. */
-  function only(now: number, usage: UsageSource, running: number): PetTps | null {
-    if (running > 1) return null;
-    const ordered = [...turns.values()].sort((a, b) => (a.endedAt === null ? -1 : b.endedAt === null ? 1 : b.endedAt - a.endedAt));
-    for (const turn of ordered) {
+  /**
+   * What the bubble shows: every followed turn's figure added up, ZCode's as much as the rows'. A
+   * warmup figure (nothing of its turn measured yet: the session's recent pace stands in) only
+   * counts where nothing is measured anywhere, as it would only inflate measured figures. With
+   * nothing to show for any of several conversations running there is no reading, and the pet
+   * counts them instead (TpsView.busy).
+   */
+  function total(now: number, usage: UsageSource): PetTps | null {
+    const measured: PetTps[] = [], warmups: PetTps[] = [];
+    for (const turn of [...turns.values()]) {
       const reading = measure(turn, usage, now);
-      if (reading) return reading;
+      if (reading) (reading.phase === "warmup" ? warmups : measured).push(reading);
     }
-    return null;
+    const parts = measured.length ? measured : warmups;
+    /** Those with a figure to add: a warmup may have none. */
+    const valued = parts.filter((part) => part.value !== null);
+    if (valued.length === 0 && parts.length > 1) return null;
+    // One conversation: its reading as it is, the wait for its first tokens included.
+    if (parts.length <= 1) return parts[0] ?? null;
+    // Several conversations are one reading: another set of them is another reading, the same set an
+    // update of it.
+    const key = parts.map((part) => part.turn).join(",");
+    if (key !== combo.key) combo = { key, id: ++seq };
+    const reading: PetTps = {
+      turn: combo.id,
+      phase: measured.length === 0 ? "warmup" : parts.every((part) => part.phase === "final") ? "final" : "live",
+      value: valued.length ? valued.reduce((sum, { value }) => sum + (value ?? 0), 0) : null,
+    };
+    if (valued.length > 1) reading.sessions = valued.length;
+    // Timed from start, any of them (see BURST_RATE): the sum includes waiting too. The wait for first
+    // tokens is a conversation's own: with several there is none to show.
+    if (parts.some((part) => part.buffered)) reading.buffered = true;
+    return reading;
   }
 
   /** What each viewer shows now, by viewer id. Throws what `usage` throws; the next call tries again. */
@@ -536,25 +565,9 @@ export function createTpsTracker(timing: TpsTiming = TPS_TIMING, { onCompare }: 
     }
     let running = 0;
     for (const turn of turns.values()) if (turn.endedAt === null) running++;
+    const reading = viewers.length > 0 ? total(now, usage) : null;
     const shown = new Map<string, TpsView>();
-    for (const viewer of viewers) {
-      const known = viewer.viewing !== undefined;
-      const own = typeof viewer.viewing === "string" ? turns.get(viewer.viewing) : undefined;
-      const reading = known ? (own ? measure(own, usage, now) : null) : only(now, usage, running);
-      shown.set(viewer.id, { reading, busy: reading ? 0 : running, last: null });
-    }
-    // Finished turns no viewer shows still get their exact figure, for `last`; a failed read only
-    // leaves it out. Not needed, and not read, while no viewer knows which conversation is focused.
-    if (viewers.some((viewer) => typeof viewer.viewing === "string")) {
-      for (const turn of [...turns.values()]) {
-        if (turn.endedAt === null) continue;
-        try {
-          measure(turn, usage, now);
-        } catch {
-          // No figure for it then.
-        }
-      }
-    }
+    for (const viewer of viewers) shown.set(viewer.id, { reading, busy: reading ? 0 : running, last: null });
     for (const viewer of viewers) {
       if (typeof viewer.viewing === "string") shown.get(viewer.id)!.last = lastFinals.get(viewer.viewing) ?? null;
     }
@@ -569,7 +582,7 @@ export function sameTps(a: PetTps | null, b: PetTps | null): boolean {
   if (!a || !b) return a === b;
   const tenth = (value: number | null) => (value === null ? null : Math.round(value * 10));
   const hundred = (wait: number | undefined) => (wait === undefined ? null : Math.round(wait / 100));
-  return a.turn === b.turn && a.phase === b.phase && tenth(a.value) === tenth(b.value)
+  return a.turn === b.turn && a.phase === b.phase && tenth(a.value) === tenth(b.value) && a.sessions === b.sessions
     && hundred(a.wait) === hundred(b.wait) && !!a.buffered === !!b.buffered;
 }
 
@@ -581,10 +594,11 @@ export function sameView(a: TpsView | null, b: TpsView | null): boolean {
 
 /** Null unless it is a reading this version would send; checked by the pages. */
 export function decodeTps(raw: unknown): PetTps | null {
-  const { turn, phase, value, wait, buffered } = record(raw) as Partial<PetTps>;
+  const { turn, phase, value, sessions, wait, buffered } = record(raw) as Partial<PetTps>;
   if (typeof turn !== "number" || !Number.isFinite(turn) || !TPS_PHASES.includes(phase as TpsPhase)) return null;
   if (value !== null && !(typeof value === "number" && Number.isFinite(value) && value >= 0)) return null;
   const reading: PetTps = { turn, phase: phase as TpsPhase, value };
+  if (typeof sessions === "number" && Number.isInteger(sessions) && sessions > 1 && sessions < 1000) reading.sessions = sessions;
   if (buffered === true) reading.buffered = true;
   else if (typeof wait === "number" && Number.isFinite(wait) && wait >= 0 && wait < 3_600_000) reading.wait = wait;
   return reading;

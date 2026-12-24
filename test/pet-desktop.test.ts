@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { desktopPetAvailability, desktopPetSupported, decodePet, encodePet, parsePetPatch, resolvePet } from "../src/shared/pet.ts";
-import { CHANNEL_PET_DRAG, CHANNEL_PET_FACING, CHANNEL_PET_HOVER, CHANNEL_PET_POINTER } from "../src/shared/protocol.ts";
+import { CHANNEL_PET_DRAG, CHANNEL_PET_FACING, CHANNEL_PET_HOVER, CHANNEL_PET_MENU, CHANNEL_PET_POINTER } from "../src/shared/protocol.ts";
 import { createDesktopPet, DESKTOP_PET_PARTITION, type DesktopPetElectron } from "../src/app/pet-desktop.ts";
 import { boundsFromPosition, chooseArea, DEFAULT_DESKTOP_POSITION, facesLeft, parseDesktopPosition, positionFromBounds, snapToArea } from "../src/app/pet-desktop-position.ts";
 import { decidePointer, NEAR_ENTER, NEAR_EXIT, parsePointerReport, POINTER_TIMING, probePoint, type PointerState } from "../src/app/pet-pointer.ts";
@@ -142,11 +142,14 @@ class FakeContents extends EventEmitter {
   /** Whether the window was already showing when loading began. */
   loadedShown = false;
   openHandler: (() => unknown) | null = null;
+  /** Fails the load under way, as closing a page mid-load does. */
+  private loading: (() => void) | null = null;
   constructor() { super(); FakeContents.alive.add(this); }
   isDestroyed() { return this.destroyed; }
   close() {
     if (FakeContents.failClose) throw new Error("Object has been destroyed");
     this.destroyed = true; FakeContents.alive.delete(this); this.emit("destroyed");
+    this.loading?.();
   }
   send(channel: string, payload: unknown) { this.sent.push([channel, payload]); }
   setWindowOpenHandler(handler: () => unknown) { this.openHandler = handler; }
@@ -155,7 +158,9 @@ class FakeContents extends EventEmitter {
   loadFile(file: string) {
     this.loaded = file;
     this.loadedShown = FakeWindow.all.at(-1)?.calls.some((call) => call[0] === "showInactive") ?? false;
-    return FakeContents.failLoad ? Promise.reject(new Error("ERR_FILE_NOT_FOUND")) : Promise.resolve();
+    if (FakeContents.failLoad) return Promise.reject(new Error("ERR_FILE_NOT_FOUND"));
+    // Under way until the page is closed; nothing in these tests waits for it to finish.
+    return new Promise<void>((_resolve, reject) => { this.loading = () => reject(new Error("ERR_FAILED (-2) loading 'page'")); });
   }
 }
 
@@ -220,14 +225,17 @@ function setup(platform: NodeJS.Platform = "win32") {
   const fake = fakeElectron();
   const home = mkdtempSync(join(tmpdir(), "zc-desktop-pet-"));
   const logged: string[] = [];
+  const menus: string[] = [];
   const positionFile = join(home, "pet-position.json");
-  const desktop = createDesktopPet({ electron: fake.electron, page: "C:/app/pet-desktop.html", preload: "C:/app/pet-desktop-preload.cjs", positionFile, log: (m) => logged.push(m), platform });
-  return { ...fake, desktop, positionFile, logged };
+  const desktop = createDesktopPet({
+    electron: fake.electron, page: "C:/app/pet-desktop.html", preload: "C:/app/pet-desktop-preload.cjs", positionFile, menu: () => menus.push("asked"), log: (m) => logged.push(m), platform,
+  });
+  return { ...fake, desktop, positionFile, logged, menus };
 }
 
 const on = resolvePet({ enabled: true, desktop: true }, true, true);
 
-test("the desktop window: BaseWindow, unfocusable, protected from capture, isolated session, never prevents close", () => {
+test("the desktop window: BaseWindow, unfocusable, in screenshots by default, isolated session, never prevents close", () => {
   const { desktop } = setup();
   desktop.sync(on, 1);
   const [win] = FakeWindow.all;
@@ -237,7 +245,7 @@ test("the desktop window: BaseWindow, unfocusable, protected from capture, isola
     frame: false, transparent: true, focusable: false, skipTaskbar: true, resizable: false, maximizable: false, minimizable: false,
     fullscreenable: false, hasShadow: false, show: false, x: 0, y: 0, width: 0, height: 0,
   });
-  assert.deepEqual(win.calls.find((call) => call[0] === "setContentProtection"), ["setContentProtection", true]);
+  assert.deepEqual(win.calls.find((call) => call[0] === "setContentProtection"), ["setContentProtection", false], "in screenshots and recordings unless turned off");
   assert.deepEqual(win.calls.find((call) => call[0] === "setIgnoreMouseEvents"), ["setIgnoreMouseEvents", true], "click-through before she is ever shown");
   const size = win.options.width as number;
   assert.deepEqual(win.bounds, { x: AREA.width - size, y: AREA.height - size, width: size, height: size }, "exact size, bottom-right by default");
@@ -257,6 +265,53 @@ test("the desktop window: BaseWindow, unfocusable, protected from capture, isola
   contents.emit("did-finish-load");
   assert.deepEqual(win.calls.filter((call) => call[0] === "setAlwaysOnTop").length, 2, "set again once the page is there");
   assert.deepEqual(contents.sent.find(([channel]) => channel === CHANNEL_PET_FACING), [CHANNEL_PET_FACING, false]);
+  desktop.sync(on, 0);
+});
+
+test("she is kept out of screenshots and recordings only when asked, and switched on the window that is up", () => {
+  const { desktop } = setup();
+  const shown = resolvePet({ enabled: true, desktop: true }, true, true);
+  assert.equal(shown.capture, true, "in the picture unless turned off");
+  assert.equal(resolvePet({ enabled: true, desktop: true, capture: "no" }, true, true).capture, true, "anything but false shows her");
+  const hidden = resolvePet({ enabled: true, desktop: true, capture: false }, true, true);
+  desktop.sync(hidden, 1);
+  const win = FakeWindow.all[0]!;
+  assert.deepEqual(win.calls.find((call) => call[0] === "setContentProtection"), ["setContentProtection", true], "ZCode's Computer Use then sees only its targets");
+  const calls = win.calls.length;
+  desktop.sync(hidden, 1);
+  assert.equal(win.calls.length, calls, "nothing new to set");
+  desktop.sync(shown, 1);
+  assert.equal(FakeWindow.all.length, 1, "not rebuilt for it");
+  assert.deepEqual(win.calls.at(-1), ["setContentProtection", false], "set on the window that is up");
+  desktop.sync(hidden, 1);
+  assert.deepEqual(win.calls.at(-1), ["setContentProtection", true]);
+  assert.equal(win.calls.filter((call) => call[0] === "setContentProtection").length, 3, "set once per change");
+  desktop.sync(resolvePet({ enabled: true, desktop: true, scale: 1 }, true, true), 1);
+  assert.equal(FakeWindow.all.length, 2, "a new size still rebuilds her");
+  assert.deepEqual(FakeWindow.all[1]!.calls.find((call) => call[0] === "setContentProtection"), ["setContentProtection", false], "the new window starts from the setting as it is now");
+  desktop.sync(on, 0);
+});
+
+test("a right-click on her asks for her menu; another page's ask is not heard, nor one after she is gone", () => {
+  const { desktop, ipc, menus } = setup();
+  const ask = ipc.get(CHANNEL_PET_MENU)!;
+  assert.equal(desktop.window(), null, "no window, no menu");
+  ask({ sender: new FakeContents() });
+  desktop.sync(on, 1);
+  const win = FakeWindow.all[0]!;
+  const page = FakeView.all[0]!.webContents;
+  assert.equal(desktop.window(), win);
+  ask({ sender: new FakeContents() });
+  ask({ sender: page });
+  ask({ sender: page });
+  assert.deepEqual(menus, ["asked", "asked"], "only her own page's, each time it asks");
+  win.destroy();
+  assert.equal(desktop.window(), null);
+  ask({ sender: page });
+  assert.deepEqual(menus, ["asked", "asked"], "nothing left to pop it up in");
+  desktop.sync(on, 0);
+  desktop.sync(on, 1);
+  assert.equal(desktop.window(), FakeWindow.all[1]!, "the window rebuilt is the one the menu goes to");
   desktop.sync(on, 0);
 });
 
@@ -386,6 +441,20 @@ test("a page that fails to load or a close that throws never reaches ZCode", asy
     FakeContents.failClose = false;
   }
   FakeView.all[1]!.webContents.close();
+});
+
+test("a load cut short by the window's own teardown is no failure: a rebuild during it says nothing", async () => {
+  const { desktop, logged, screenEvents } = setup();
+  desktop.sync(on, 1);
+  screenEvents.get("display-metrics-changed")!();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(FakeWindow.all.length, 2, "rebuilt");
+  assert.equal(FakeWindow.all[0]!.destroyed, true);
+  assert.equal(desktop.contents(), FakeView.all[1]!.webContents, "the new page is the pet's");
+  assert.deepEqual(logged, [], "the old page's load, cut short by the rebuild, is not a failure");
+  desktop.sync(on, 0);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(logged, [], "nor the last one's, cut short by the pet turning off");
 });
 
 test("on macOS the window is a non-activating panel, never made visible on all workspaces by hand", () => {

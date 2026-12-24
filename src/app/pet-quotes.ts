@@ -1,6 +1,6 @@
 // What the pet says. The random lines are a selection of zcode-fox-widget's fox quote pack
-// (QUOTE_PACK_FOX) with its weights, without the group that showed spending; the mood lines and
-// the speed words are the pet's own.
+// (QUOTE_PACK_FOX) with its weights, without the group that showed spending; the mood lines are
+// the pet's own.
 import type { PetMood } from "../shared/pet-state.ts";
 
 /** "A": regular size, wraps; "B": large, one line. Mirrors the fox widget's two type sizes. */
@@ -43,22 +43,30 @@ export function moodLine(mood: PetMood, random: () => number = Math.random): Pet
 }
 
 /**
- * The speed readout's tiers: below how many tokens per second, and what she makes of it. Cut on a
- * roughly logarithmic scale from speeds seen in model_usage (late 2026): GLM-5.3 writes around
- * 80–120, Claude Opus 100–200, DeepSeek V4 Flash 160–210, Haiku and GLM-5.3 highspeed 300–450.
- * (Figures past 600 are not shown: they come from requests not seen writing, see pet-tps.ts.)
+ * Said above the status panel while conversations run. All short enough to stay on one row, so the
+ * panel keeps its size under them.
  */
-const SPEEDS: ReadonlyArray<readonly [number, string]> = [[40, "慢吞吞~"], [80, "稳稳哒~"], [150, "唰唰唰！"], [300, "嗖嗖嗖！"], [1000, "光速狐狐！"], [Infinity, "破表啦！"]];
+export const RUNNING_LINES: readonly string[] = ["产出中", "工作中", "在忙", "敲代码中", "搬砖中", "火力全开", "埋头苦干", "专心干活"];
 
-/** Said while the turn's first request is still under way. */
-export const WARMUP_WORD = "热身中~";
+/**
+ * The word for a stretch of work. Drawn when the stretch begins and kept until it ends: thinking and
+ * running tools change places many times a minute, and the word must not change with them. What the
+ * last call returned is handed back in `previous`.
+ */
+export function runningWord(running: boolean, previous: PetLine | null, random: () => number = Math.random): PetLine | null {
+  if (!running) return null;
+  return previous ?? { text: pickOne(RUNNING_LINES, random), size: "A" };
+}
+
+/**
+ * The speed meter's tiers, below how many tokens per second. Cut on a roughly logarithmic scale
+ * from speeds seen in model_usage (late 2026): GLM-5.3 writes around 80–120, Claude Opus 100–200,
+ * DeepSeek V4 Flash 160–210, Haiku and GLM-5.3 highspeed 300–450.
+ */
+const TIERS: readonly number[] = [40, 80, 150, 300, 1000];
 
 /** 0 (slow) to 5 (past 1000 tokens per second). */
 export function speedTier(value: number): number {
-  const tier = SPEEDS.findIndex(([below]) => value < below);
-  return tier < 0 ? SPEEDS.length - 1 : tier;
-}
-
-export function speedWord(value: number): string {
-  return SPEEDS[speedTier(value)]![1];
+  const tier = TIERS.findIndex((below) => value < below);
+  return tier < 0 ? TIERS.length : tier;
 }

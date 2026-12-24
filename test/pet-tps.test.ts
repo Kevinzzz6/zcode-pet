@@ -6,8 +6,8 @@ import { test } from "node:test";
 import { zcodeLogFile } from "../src/app/pet-log.ts";
 import { createPetService, type PetPage } from "../src/app/pet-service.ts";
 import { createUsageReader, zcodeUsageDb } from "../src/app/pet-usage.ts";
-import { speedTier, speedWord } from "../src/app/pet-quotes.ts";
-import { formatTps } from "../src/app/pet-readout.ts";
+import { speedTier } from "../src/app/pet-quotes.ts";
+import { formatTps } from "../src/app/pet-panel.ts";
 import { resolvePet, type PetPayload } from "../src/shared/pet.ts";
 import { PET_TIMING } from "../src/shared/pet-state.ts";
 import { createTpsTracker, decodeTps, decodeView, measurePace, pace, parseTpsLine, sameTps, sameView, TPS_TIMING, type PetTps, type TpsComparison, type UsageRow, type UsageSource } from "../src/shared/pet-tps.ts";
@@ -16,6 +16,7 @@ const MAIN = "sess_143ad587-8312-4016-b752-befbcc65d8df";
 const OTHER = "sess_9f0c2a51-7d6e-4f83-a1c2-5b8e0d4f6a77";
 const T1 = "turn_44383578-c35b-4878-971b-92c4332bf2a3";
 const T2 = "turn_bf0aa803-f680-4da1-87bb-d1a24b0ad87d";
+const THIRD = "sess_3c5e7a91-2b4d-4f6a-8c0e-1d3f5a7b9c2e";
 
 /** Shaped like ZCode 3.18.2's ~/.zcode/cli/log lines, trimmed to the fields that matter. */
 function line(event: string, fields: Record<string, unknown> = {}, context: Record<string, unknown> = {}): string {
@@ -122,7 +123,7 @@ test("without any history the warmup has no value; a turn stopped before writing
   assert.equal(one(tracker, 600, usage.source), null);
 });
 
-test("without word from ZCode, a figure shows only while one conversation runs; more only count", () => {
+test("every conversation's figure is added up, whether or not ZCode has said which is focused", () => {
   const usage = fakeUsage({ [`${OTHER} ${T2}`]: [row(0, 1000, 2000, 90)] });
   const tracker = createTpsTracker();
   feed(tracker, started(), 0);
@@ -130,17 +131,86 @@ test("without word from ZCode, a figure shows only while one conversation runs; 
   feed(tracker, started({ sessionId: OTHER, turnId: T2 }), 10);
   feed(tracker, requestDone({ sessionId: OTHER, turnId: T2 }), 2000);
   usage.reads.length = 0;
-  assert.deepEqual(view(tracker, 2000, usage.source), { reading: null, busy: 2, last: null }, "two running: whose figure it is could not be told");
-  assert.deepEqual(usage.reads, [], "and nothing is read for it");
+  assert.deepEqual(view(tracker, 2000, usage.source), { reading: { turn: 2, phase: "live", value: 90 }, busy: 0, last: null }, "MAIN has no figure yet: OTHER's, as it is");
+  assert.deepEqual(usage.reads, [`recent ${OTHER}`, `turn ${OTHER} ${T2}`], "OTHER's turn is read for it, with no viewer to say whose figure it should be");
   usage.rows[`${MAIN} ${T1}`] = [row(0, 1000, 2000, 50)];
   feed(tracker, requestDone(), 2100);
+  assert.deepEqual(one(tracker, 2100, usage.source), { turn: 3, phase: "live", value: 140, sessions: 2 }, "two writing: 50 and 90");
   feed(tracker, ended(), 2200);
-  assert.deepEqual(one(tracker, 2300, usage.source), { turn: 2, phase: "live", value: 90 }, "one left running: its figure, not the other's final one");
+  assert.deepEqual(one(tracker, 2300, usage.source), { turn: 3, phase: "live", value: 140, sessions: 2 }, "MAIN finished: its exact figure stays in while OTHER writes");
   feed(tracker, ended({ sessionId: OTHER, turnId: T2 }), 2400);
-  assert.deepEqual(one(tracker, 2400, usage.source), { turn: 2, phase: "final", value: 90, wait: 1000 }, "none running: the one that just finished");
+  assert.deepEqual(one(tracker, 2400, usage.source), { turn: 3, phase: "final", value: 140, sessions: 2 }, "none running: both exact, and no single conversation's wait to show");
+  assert.deepEqual(view(tracker, 2200 + TPS_TIMING.finalMs, usage.source), { reading: { turn: 2, phase: "final", value: 90, wait: 1000 }, busy: 0, last: null }, "MAIN's figure is gone twelve seconds after it finished: OTHER's alone, as it is");
+  assert.equal(view(tracker, 2400 + TPS_TIMING.finalMs, usage.source).reading, null);
 });
 
-test("a new turn in the shown session replaces its final figure at once; other sessions' endings pass quietly", () => {
+test("a new set of conversations is a new reading, the same set an update of it", () => {
+  const usage = fakeUsage({ [`${MAIN} ${T1}`]: [row(0, 1000, 2000, 50)] });
+  const tracker = createTpsTracker();
+  feed(tracker, started(), 0);
+  feed(tracker, requestDone(), 100);
+  assert.deepEqual(one(tracker, 100, usage.source), { turn: 1, phase: "live", value: 50 }, "one conversation: its turn's number");
+  feed(tracker, started({ sessionId: OTHER, turnId: T2 }), 100);
+  tracker.generate({ sessionId: OTHER, phase: "streaming", outputTokensPerSecond: 70 }, 100);
+  assert.deepEqual(one(tracker, 100, usage.source), { turn: 3, phase: "live", value: 120, sessions: 2 }, "another joins: a new reading");
+  tracker.generate({ sessionId: OTHER, phase: "streaming", outputTokensPerSecond: 80 }, 200);
+  assert.deepEqual(one(tracker, 200, usage.source), { turn: 3, phase: "live", value: 130, sessions: 2 }, "the same two: an update of it");
+  feed(tracker, ended(), 300);
+  assert.equal(one(tracker, 300, usage.source)?.turn, 3, "one of them finishing changes the phase, not the reading");
+  feed(tracker, started({ sessionId: THIRD }), 400);
+  tracker.generate({ sessionId: THIRD, phase: "streaming", outputTokensPerSecond: 10 }, 400);
+  assert.deepEqual(one(tracker, 400, usage.source), { turn: 5, phase: "live", value: 140, sessions: 3 }, "a third joins: a new reading again");
+  tracker.generate({ sessionId: OTHER, phase: "streaming", outputTokensPerSecond: 80 }, 12_700);
+  tracker.generate({ sessionId: THIRD, phase: "streaming", outputTokensPerSecond: 10 }, 12_700);
+  assert.deepEqual(one(tracker, 12_700, usage.source), { turn: 6, phase: "live", value: 90, sessions: 2 }, "MAIN's figure is gone twelve seconds after it finished: a new reading");
+  feed(tracker, line("turn.failed", { sessionId: THIRD, status: "cancelled" }), 12_800);
+  assert.deepEqual(one(tracker, 12_800, usage.source), { turn: 2, phase: "live", value: 80 }, "one left: its reading as it is");
+});
+
+test("a conversation still warming up is left out of measured figures, and shows only while nothing is measured", () => {
+  const usage = fakeUsage({}, { [MAIN]: [row(0, 1000, 2000, 50)], [OTHER]: [row(0, 1000, 2000, 70)] });
+  const tracker = createTpsTracker();
+  feed(tracker, started({ sessionId: OTHER, turnId: T2 }), 0);
+  assert.deepEqual(one(tracker, 0, usage.source), { turn: 1, phase: "warmup", value: 70 }, "nothing measured anywhere: the warmup figure shows");
+  feed(tracker, started(), 10);
+  assert.deepEqual(one(tracker, 10, usage.source), { turn: 3, phase: "warmup", value: 120, sessions: 2 }, "both on their histories: added up");
+  usage.rows[`${MAIN} ${T1}`] = [row(0, 1000, 2000, 100)];
+  feed(tracker, requestDone(), 20);
+  assert.deepEqual(one(tracker, 20, usage.source), { turn: 2, phase: "live", value: 100 }, "MAIN measured: OTHER's warmup figure would only inflate it");
+  feed(tracker, ended(), 30);
+  assert.equal(one(tracker, 30, usage.source)?.turn, 2, "MAIN's exact figure: still no place for a warmup one");
+});
+
+test("several conversations running with nothing to show for any are only counted; one warms up as before", () => {
+  const usage = fakeUsage();
+  const tracker = createTpsTracker();
+  feed(tracker, started(), 0);
+  assert.deepEqual(view(tracker, 0, usage.source), { reading: { turn: 1, phase: "warmup", value: null }, busy: 0, last: null }, "one conversation: warming up");
+  feed(tracker, started({ sessionId: OTHER, turnId: T2 }), 10);
+  assert.deepEqual(view(tracker, 10, usage.source, MAIN), { reading: null, busy: 2, last: null }, "two, neither with a figure: how many are running");
+  usage.rows[`${OTHER} ${T2}`] = [row(0, 1000, 2000, 90)];
+  feed(tracker, requestDone({ sessionId: OTHER, turnId: T2 }), 20);
+  assert.deepEqual(view(tracker, 20, usage.source, MAIN), { reading: { turn: 2, phase: "live", value: 90 }, busy: 0, last: null }, "one of them measured: the figure is back");
+});
+
+test("a figure with a part timed from start says so; the wait for first tokens is one conversation's own", () => {
+  const usage = fakeUsage({ [`${MAIN} ${T1}`]: [row(0, 1000, 2000, 50)], [`${OTHER} ${T2}`]: [row(10_000, 19_700, 20_000, 1800)] });
+  const tracker = createTpsTracker();
+  feed(tracker, started(), 0);
+  feed(tracker, started({ sessionId: OTHER, turnId: T2 }), 0);
+  feed(tracker, requestDone(), 100);
+  feed(tracker, requestDone({ sessionId: OTHER, turnId: T2 }), 100);
+  feed(tracker, ended(), 100);
+  feed(tracker, ended({ sessionId: OTHER, turnId: T2 }), 100);
+  assert.deepEqual(one(tracker, 100, usage.source), { turn: 3, phase: "final", value: 230, sessions: 2, buffered: true }, "含等待: OTHER's 180 was timed from the start of its request");
+  const alone = createTpsTracker();
+  feed(alone, started(), 0);
+  feed(alone, requestDone(), 100);
+  feed(alone, ended(), 100);
+  assert.deepEqual(one(alone, 100, usage.source), { turn: 1, phase: "final", value: 50, wait: 1000 }, "one conversation: its wait for first tokens shows as before");
+});
+
+test("a new turn replaces its conversation's final figure at once; other conversations' endings pass quietly", () => {
   const usage = fakeUsage({ [`${MAIN} ${T1}`]: [row(0, 1000, 2000, 50)] });
   const tracker = createTpsTracker();
   feed(tracker, started(), 0);
@@ -155,19 +225,24 @@ test("a new turn in the shown session replaces its final figure at once; other s
   assert.equal(one(tracker, 3100, usage.source)?.turn, 3, "a late ending of the replaced turn changes nothing");
 });
 
-test("only the shown turn's main-session requests are read; side requests and stale turns are ignored", () => {
+test("side requests start nothing; a turn already under way is followed from its next request, and stale turns are over", () => {
   const usage = fakeUsage();
   const tracker = createTpsTracker();
   feed(tracker, started(), 0);
   one(tracker, 0, usage.source);
   usage.reads.length = 0;
   feed(tracker, requestDone({}, "session_title"), 100);
+  assert.deepEqual(one(tracker, 100, usage.source, MAIN), { turn: 1, phase: "warmup", value: null }, "a title request starts nothing");
   feed(tracker, requestDone({ sessionId: OTHER, turnId: T2 }), 100);
-  one(tracker, 200, usage.source, MAIN);
-  assert.deepEqual(usage.reads, [], "a title, or a session not shown, reads no rows");
+  assert.deepEqual(view(tracker, 200, usage.source, MAIN), { reading: null, busy: 2, last: null }, "two conversations, nothing measured in either: only counted");
+  assert.deepEqual(usage.reads, [`recent ${OTHER}`, `turn ${OTHER} ${T2}`], "the other conversation's turn, though its start went unseen, is followed and read: it is added up");
+  usage.rows[`${MAIN} ${T2}`] = [row(0, 1000, 2000, 30)];
+  usage.rows[`${OTHER} ${T2}`] = [row(0, 1000, 2000, 90)];
   feed(tracker, requestDone({ turnId: T2 }), 300);
-  assert.deepEqual(one(tracker, 300, usage.source, MAIN), { turn: 3, phase: "warmup", value: null }, "a new turn of this session whose start went unseen takes over");
-  assert.equal(one(tracker, 300 + TPS_TIMING.staleMs + 1, usage.source, MAIN), null, "a turn silent for too long is over");
+  assert.deepEqual(one(tracker, 300, usage.source, MAIN), { turn: 3, phase: "live", value: 30 }, "a new turn of MAIN whose start went unseen takes over");
+  feed(tracker, requestDone({ sessionId: OTHER, turnId: T2 }), 300);
+  assert.deepEqual(one(tracker, 300, usage.source, MAIN), { turn: 4, phase: "live", value: 120, sessions: 2 }, "and OTHER's figure on top: 90");
+  assert.equal(one(tracker, 300 + TPS_TIMING.staleMs + 1, usage.source, MAIN), null, "turns silent for too long are over");
 });
 
 test("a turn already under way is picked up from its next request, earlier requests included", () => {
@@ -280,7 +355,7 @@ test("streaming estimates are scaled by how far ZCode's last estimate of a reque
   const other = "sess_other";
   feed(tracker, started({ sessionId: other, turnId: "turn_other" }), 60);
   stream(50, "req_9", 70, other);
-  assert.equal(one(tracker, 70, usage.source, other)?.value, 80, "a new session starts from the latest factor of any");
+  assert.deepEqual(one(tracker, 70, usage.source, other), { turn: 3, phase: "live", value: 160, sessions: 2 }, "a new session starts from the latest factor of any: 80 more, added to MAIN's 80");
 });
 
 test("a sample is bounded, only a trusted final teaches, and no estimate is scaled past the relay limit", () => {
@@ -447,6 +522,10 @@ test("readings compare to the tenth shown and decode only in their own shape", (
   assert.ok(!sameTps({ turn: 1, phase: "live", value: 48.3 }, null));
   assert.ok(sameTps(null, null));
   assert.deepEqual(decodeTps({ turn: 2, phase: "warmup", value: null }), { turn: 2, phase: "warmup", value: null });
+  const pair: PetTps = { turn: 3, phase: "live", value: 140, sessions: 2 };
+  assert.deepEqual(decodeTps(pair), pair, "how many conversations are in it comes through");
+  assert.ok(!sameTps(pair, { ...pair, sessions: 3 }), "and tells one reading from another");
+  for (const sessions of [1, 0, 2.5, "2"]) assert.deepEqual(decodeTps({ ...pair, sessions }), { turn: 3, phase: "live", value: 140 }, "several conversations or none: an odd count is dropped");
   for (const bad of [null, "fast", { turn: "2", phase: "live", value: 1 }, { turn: 2, phase: "racing", value: 1 }, { turn: 2, phase: "live", value: -1 }, { turn: 2, phase: "live" }]) assert.equal(decodeTps(bad), null);
   const reading: PetTps = { turn: 1, phase: "live", value: 48 };
   assert.deepEqual(decodeView({ reading, busy: 0, last: null }), { reading, busy: 0, last: null });
@@ -571,21 +650,14 @@ test("an official streaming estimate shows live at the next refresh", () => {
   assert.deepEqual(sent.at(-1)?.tps?.reading, { turn: 1, phase: "live", value: 48.2 }, "shown without waiting for a request to finish");
 });
 
-test("speed words follow how fast models really write, and figures show the precision they have", () => {
-  const said = (value: number) => speedWord(value);
-  assert.equal(said(32), "慢吞吞~", "an overloaded endpoint");
-  assert.equal(said(83), "唰唰唰！", "GLM-5.3, usually past 80");
-  assert.equal(said(143), "唰唰唰！", "Claude Opus");
-  assert.equal(said(205), "嗖嗖嗖！", "DeepSeek V4 Flash, past 200");
-  assert.equal(said(301), "光速狐狐！", "Haiku");
-  assert.equal(said(1346), "破表啦！", "highspeed models");
+test("the meter's tiers follow how fast models really write, and figures show the precision they have", () => {
+  // GLM-5.3 writes around 80–120, Claude Opus 100–200, DeepSeek V4 Flash 160–210, Haiku and GLM-5.3 highspeed 300–450.
   assert.deepEqual([0, 39.9, 40, 80, 150, 300, 1000].map(speedTier), [0, 0, 1, 2, 3, 4, 5]);
   assert.deepEqual([formatTps(48.26, "live"), formatTps(9.44, "warmup"), formatTps(48.26, "final"), formatTps(143.2, "final")], ["48", "9.4", "48.3", "143"]);
 });
 
 /** Three conversations: MAIN started first, OTHER and THIRD later; rows for each turn. */
 function three() {
-  const THIRD = "sess_3c5e7a91-2b4d-4f6a-8c0e-1d3f5a7b9c2e";
   const usage = fakeUsage(
     { [`${MAIN} ${T1}`]: [row(0, 1000, 2000, 50)], [`${OTHER} ${T2}`]: [row(0, 1000, 2000, 90)], [`${THIRD} ${T2}`]: [row(0, 1000, 2000, 120)] },
   );
@@ -597,70 +669,72 @@ function three() {
   return { usage, tracker, THIRD };
 }
 
-test("each window shows the conversation it has open, whichever started first", () => {
+test("every window shows the same figure: all the conversations running, added up", () => {
   const { usage, tracker } = three();
-  const shown = tracker.readings(2000, usage.source, [{ id: "a", viewing: MAIN }, { id: "b", viewing: OTHER }]);
-  assert.deepEqual(shown.get("a"), { reading: { turn: 1, phase: "live", value: 50 }, busy: 0, last: null });
-  assert.deepEqual(shown.get("b"), { reading: { turn: 2, phase: "live", value: 90 }, busy: 0, last: null }, "not the turn that started first");
+  const shown = tracker.readings(2000, usage.source, [{ id: "a", viewing: MAIN }, { id: "b", viewing: OTHER }, { id: "c" }]);
+  const total = { reading: { turn: 3, phase: "live", value: 140, sessions: 2 }, busy: 0, last: null };
+  assert.deepEqual([shown.get("a"), shown.get("b"), shown.get("c")], [total, total, total], "whichever each has open, or none");
 });
 
-test("an open conversation with nothing running shows no figure, only how many others run", () => {
+test("an open conversation with nothing running adds nothing; ZCode's start page shows the same figure", () => {
   const { usage, tracker, THIRD } = three();
+  const total = { reading: { turn: 3, phase: "live", value: 140, sessions: 2 }, busy: 0, last: null };
+  assert.deepEqual(view(tracker, 2000, usage.source, THIRD), total, "idle conversation");
+  assert.deepEqual(view(tracker, 2000, usage.source, null), total, "ZCode's start page");
   usage.reads.length = 0;
-  assert.deepEqual(view(tracker, 2000, usage.source, THIRD), { reading: null, busy: 2, last: null }, "idle conversation");
-  assert.deepEqual(view(tracker, 2000, usage.source, null), { reading: null, busy: 2, last: null }, "ZCode's start page");
-  assert.deepEqual(usage.reads, [], "no figure, nothing read");
   feed(tracker, started({ sessionId: THIRD }), 2100);
-  assert.deepEqual(view(tracker, 2100, usage.source, THIRD), { reading: { turn: 3, phase: "warmup", value: null }, busy: 0, last: null }, "once it starts a turn, its own");
+  assert.deepEqual(view(tracker, 2100, usage.source, THIRD), total, "it starts a turn: nothing of it is measured yet, so it adds nothing");
+  assert.deepEqual(usage.reads, [`recent ${THIRD}`, `turn ${THIRD} ${T1}`], "only its own rows are read for it");
 });
 
-test("switching conversations follows at once; a finished one shows its figure, then the count", () => {
+test("a conversation that finishes stays in the figure for twelve seconds; the pointer brings back the focused one's own", () => {
   const { usage, tracker } = three();
-  assert.equal(one(tracker, 2000, usage.source, MAIN)?.turn, 1);
-  assert.equal(one(tracker, 2000, usage.source, OTHER)?.turn, 2, "switched");
+  const total = { turn: 3, phase: "live", value: 140, sessions: 2 };
+  assert.deepEqual(one(tracker, 2000, usage.source, MAIN), total);
+  assert.deepEqual(one(tracker, 2000, usage.source, OTHER), total, "switching changes nothing in the bubble");
+  assert.equal(view(tracker, 2000, usage.source, OTHER).last, null, "nothing finished yet to bring back");
   feed(tracker, ended({ sessionId: OTHER, turnId: T2 }), 3000);
-  assert.deepEqual(one(tracker, 3000, usage.source, OTHER), { turn: 2, phase: "final", value: 90, wait: 1000 });
-  assert.deepEqual(view(tracker, 3000 + TPS_TIMING.finalMs, usage.source, OTHER), { reading: null, busy: 1, last: { turn: 2, phase: "final", value: 90, wait: 1000 } }, "MAIN still runs: counted, not shown; its own figure kept for the pointer");
+  assert.deepEqual(view(tracker, 3000, usage.source, OTHER), { reading: total, busy: 0, last: { turn: 2, phase: "final", value: 90, wait: 1000 } }, "still live while MAIN writes; OTHER's exact figure is the pointer's");
+  assert.equal(view(tracker, 3000, usage.source, MAIN).last, null, "the pointer brings back the conversation focused, not any other's");
+  assert.deepEqual(view(tracker, 3000 + TPS_TIMING.finalMs, usage.source, OTHER), { reading: { turn: 1, phase: "live", value: 50 }, busy: 0, last: { turn: 2, phase: "final", value: 90, wait: 1000 } }, "twelve seconds later OTHER's figure is gone: MAIN's alone");
 });
 
-test("an open conversation stopped before writing anything shows nothing of another's", () => {
+test("a conversation stopped before writing anything leaves the figure, and has none for the pointer", () => {
   const { usage, tracker } = three();
   usage.rows[`${OTHER} ${T2}`] = [];
   feed(tracker, line("turn.failed", { sessionId: OTHER, turnId: T2, status: "cancelled" }), 2500);
-  assert.deepEqual(view(tracker, 2500, usage.source, OTHER), { reading: null, busy: 1, last: null });
+  assert.deepEqual(view(tracker, 2500, usage.source, OTHER), { reading: { turn: 1, phase: "live", value: 50 }, busy: 0, last: null }, "MAIN's alone: nothing of OTHER's to add");
 });
 
-test("only turns some window shows are read; pages that hide the pet read nothing", () => {
+test("every turn followed is read, whichever conversation the viewer has open; pages that hide the pet read nothing", () => {
   const { usage, tracker } = three();
   tracker.readings(2000, usage.source, [{ id: "a", viewing: OTHER }]);
-  assert.deepEqual(usage.reads, [`recent ${OTHER}`, `turn ${OTHER} ${T2}`], "MAIN, started first, is not read when nobody shows it");
+  assert.deepEqual(usage.reads, [`recent ${MAIN}`, `turn ${MAIN} ${T1}`, `recent ${OTHER}`, `turn ${OTHER} ${T2}`], "MAIN too: it is added up");
   usage.reads.length = 0;
   assert.equal(tracker.readings(2000, usage.source, []).size, 0);
   assert.deepEqual(usage.reads, []);
 });
 
-test("a conversation that finished unwatched keeps its exact figure for the pointer, in memory", () => {
+test("a conversation that finished keeps its exact figure for the pointer, in memory", () => {
   const { usage, tracker } = three();
   feed(tracker, ended(), 2500);
+  assert.deepEqual(one(tracker, 2500, usage.source), { turn: 3, phase: "live", value: 140, sessions: 2 }, "finished, it stays in the figure while OTHER writes");
   usage.reads.length = 0;
-  assert.deepEqual(view(tracker, 2500, usage.source, OTHER).last, null, "OTHER has finished nothing");
-  assert.deepEqual(usage.reads, [`recent ${OTHER}`, `turn ${OTHER} ${T2}`, `turn ${MAIN} ${T1}`], "MAIN's rows are read as it finishes, though not shown");
-  usage.reads.length = 0;
-  view(tracker, 2600, usage.source, OTHER);
-  assert.deepEqual(usage.reads, [], "and only once");
+  assert.equal(view(tracker, 2600, usage.source, OTHER).last, null, "OTHER has finished nothing");
+  assert.deepEqual(usage.reads, [], "MAIN's rows were read once, as it finished");
   const later = 2500 + TPS_TIMING.finalMs;
-  assert.deepEqual(view(tracker, later, usage.source, MAIN), { reading: null, busy: 1, last: { turn: 1, phase: "final", value: 50, wait: 1000 } }, "switching to it later: no figure, but the pointer brings it back");
+  assert.deepEqual(view(tracker, later, usage.source, MAIN), { reading: { turn: 2, phase: "live", value: 90 }, busy: 0, last: { turn: 1, phase: "final", value: 50, wait: 1000 } }, "twelve seconds on it is out of the figure, but the pointer brings it back");
   feed(tracker, started(), later + 10);
   assert.equal(view(tracker, later + 10, usage.source, MAIN).last?.turn, 1, "kept while the next turn runs");
   const quiet = fakeUsage();
   const unknown = createTpsTracker();
   feed(unknown, started(), 0);
   feed(unknown, ended(), 10);
-  view(unknown, 20, quiet.source);
+  assert.equal(one(unknown, 20, quiet.source), null, "nothing was written: no figure");
   assert.equal(view(unknown, 20 + TPS_TIMING.finalMs, quiet.source).last, null, "without word from ZCode there is no conversation to recall for");
 });
 
-test("the service sends each page its own reading, and none to pages that hide the pet", () => {
+test("the service sends every page the same figure, and none to pages that hide the pet", () => {
   const dir = mkdtempSync(join(tmpdir(), "zc-pet-service-"));
   const file = zcodeLogFile(dir, new Date());
   writeFileSync(file, "");
@@ -672,14 +746,15 @@ test("the service sends each page its own reading, and none to pages that hide t
   service.configure(resolvePet({ enabled: true }));
   appendFileSync(file, `${started()}\n${started({ sessionId: OTHER, turnId: T2 })}\n${requestDone()}\n${requestDone({ sessionId: OTHER, turnId: T2 })}\n`);
   service.refresh();
-  assert.deepEqual([service.payload("a").tps?.reading?.value, service.payload("b").tps?.reading?.value], [50, 90]);
+  const total = { turn: 3, phase: "live", value: 140, sessions: 2 };
+  assert.deepEqual([service.payload("a").tps, service.payload("b").tps], [{ reading: total, busy: 0, last: null }, { reading: total, busy: 0, last: null }]);
   sent.length = 0;
   pages = [{ id: "a", shows: true, viewing: OTHER }, { id: "b", shows: true, viewing: OTHER }];
   service.refresh();
-  assert.deepEqual(sent.map(([page, payload]) => [page, payload.tps?.reading?.value]), [["a", 90]], "only the page that switched is sent anything");
+  assert.deepEqual(sent, [], "switching conversations sends nothing: the figure is the same, and neither has finished a turn to recall");
   pages = [{ id: "a", shows: false, viewing: OTHER }, { id: "desktop", shows: true, viewing: MAIN }];
   service.refresh();
-  assert.deepEqual([service.payload("a").tps, service.payload("desktop").tps?.reading?.value], [null, 50], "desktop mode: the window's pet hides, the desktop one follows");
+  assert.deepEqual([service.payload("a").tps, service.payload("desktop").tps?.reading], [null, total], "desktop mode: the window's pet hides, the desktop one shows the same figure");
   assert.equal(service.payload("b").tps, null, "a closed page is forgotten");
 });
 

@@ -1,13 +1,16 @@
 // Preload of the desktop-mode pet page only (pet-desktop.html, in its own session partition). The
 // page gets exactly what the pet needs and nothing else: its payload, facing, hovering and probes in,
-// its pointer reports, drags and errors out.
+// its pointer reports, drags, asks for the menu and errors out.
 import { contextBridge, ipcRenderer } from "electron";
-import { CHANNEL_PET, CHANNEL_PET_DRAG, CHANNEL_PET_FACING, CHANNEL_PET_GET, CHANNEL_PET_HOVER, CHANNEL_PET_LOG, CHANNEL_PET_POINTER, CHANNEL_PET_PROBE } from "../shared/protocol.ts";
+import { CHANNEL_JUMP, CHANNEL_DETAILS, CHANNEL_SESSIONS, CHANNEL_PET, CHANNEL_PET_DRAG, CHANNEL_PET_FACING, CHANNEL_PET_GET, CHANNEL_PET_HOVER, CHANNEL_PET_LOG, CHANNEL_PET_MENU, CHANNEL_PET_POINTER, CHANNEL_PET_PROBE } from "../shared/protocol.ts";
 
 contextBridge.exposeInMainWorld("zcodePet", {
   get: (): Promise<unknown> => ipcRenderer.invoke(CHANNEL_PET_GET),
   onUpdate: (listener: (payload: unknown) => void) => {
     ipcRenderer.on(CHANNEL_PET, (_event, payload: unknown) => listener(payload));
+  },
+  onNotice: (listener: (message: string) => void) => {
+    ipcRenderer.on("pet:notice",(_,message)=>{if(typeof message==="string") listener(message.slice(0,80));});
   },
   onFacing: (listener: (left: boolean) => void) => {
     ipcRenderer.on(CHANNEL_PET_FACING, (_event, left: unknown) => listener(left === true));
@@ -24,6 +27,10 @@ contextBridge.exposeInMainWorld("zcodePet", {
   drag: (kind: unknown) => {
     if (kind === "start" || kind === "move" || kind === "end") ipcRenderer.send(CHANNEL_PET_DRAG, kind);
   },
+  details: () => ipcRenderer.send(CHANNEL_DETAILS),
+  jump: (agent: string, id: string) => ipcRenderer.invoke(CHANNEL_JUMP, agent, id),
+  sessions: () => ipcRenderer.invoke(CHANNEL_SESSIONS),
+  menu: () => ipcRenderer.send(CHANNEL_PET_MENU),
   log: (message: unknown) => {
     if (typeof message === "string") ipcRenderer.send(CHANNEL_PET_LOG, message.slice(0, 1000));
   },

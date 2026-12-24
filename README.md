@@ -1,123 +1,159 @@
-# ZCode Pet
+# Agent Pet
 
-一只住在桌面上的狐娘：ZCode 的 AI 在思考、干活、等你回应还是已经完成，看她一眼就知道；她还会显示当前这一轮写得多快。
+macOS Apple 芯片上的独立桌宠。双击 `~/Applications/Agent Pet.app` 即可启动。在托盘或桌宠右键菜单中勾选「登录时自动启动」。退出桌宠后本次登录期间不会由 ZCode 自动拉起。
 
-zcode-pet 是一个 ZCode 插件，带着一只独立的 Electron 小应用：不改 ZCode 的 `app.asar`，也不重签名。它只读 ZCode 留在磁盘上的事件日志和用量表，所以能和 ZCode 的 Computer Use 同时使用。
+沿用 `~/.zcode-pet/` 下的配置、位置、日志和 Hooks 收件箱。系统登录项独立保存。已有 ZCode 会话日志和用量库仍可读取。可选的 ZCode 插件通过仅当前用户可访问的 `bridge/zcode.sock` 转发焦点和生成指标，连接断开时桌宠继续运行。插件保留原有 Hooks。会话状态和速度仍受 ZCode 版本、日志与指标可用性限制。Codex 桌面版与 CLI 共用本机日志适配器。
 
-## 安装
+## 桌宠设置
 
-只需要 ZCode 和 macOS 13 或更高版本（Apple 芯片）。不用 Node，也不用 npm。
+右键狐狸或打开托盘菜单，选择「桌宠设置…」。也可以直接选择「状态诊断…」或「智能提醒…」。四个页面共用一个窗口，关闭窗口后桌宠继续运行。
 
-1. ZCode → 设置 → 插件 → 发现，在「插件市场」一栏填入 `Kevinzzz6/zcode-pet`（也接受仓库的完整网址），点「添加插件市场」，确认风险提示。
-2. 在「市场插件」里安装 `zcode-pet`，然后重启 ZCode。插件第一次加载时如果 ZCode 询问是否启用 `zcode-pet`，选允许。
+- **通用设置**可预览大小，调整显示、台词与气泡、速度、截图、音效、音量和登录自启。窗口内修改的偏好自动写入 `~/.zcode-pet/config.json`，登录自启由 macOS 管理。隐藏桌宠会暂停会话采集与智能提醒，可以从托盘恢复。
+- **Agent 管理**可显示或隐藏内置来源，调整气泡轮播和详情筛选的顺序，添加、编辑或移除自定义来源。修改写入 `agents.json`，保留未编辑的字段。来源改名后上报目录跟着名称变化，旧文件不会迁移或删除。移除需要二次确认。若保存时文件已在外部改变，请重新载入后再编辑。
+- **状态诊断**每两秒更新，点击来源卡片过滤会话。可见数据目录是否可读、ZCode 插件连接、Codex 审批端口是否就绪和本次启动后观察到的最近状态时间。目录可读不能证明客户端正在运行，端口就绪也不能证明 Hook 已获信任。未看到事件时显示暂无事件。会话只显示短编号、来源、判定原因、最近一次状态时间和预计过期倒计时。多项待办合并到同一个主会话，最近失败独立列出，不增加会话总数。
+- **智能提醒**可单独开关桌宠气泡和静默的 macOS 通知。默认只发 6 秒气泡。点击「测试提醒」可检查已开启的通道。系统通知的实际显示受 macOS 授权和专注模式影响。提醒使用来源和事件摘要，不附带会话标题、对话正文、命令或路径。
 
-用命令行是同样的两步：
+### 默认提醒规则
 
-```sh
-zcode plugins marketplace add Kevinzzz6/zcode-pet
-zcode plugins install zcode-pet@zcode-pet-marketplace
+| 事件 | 时机 |
+| --- | --- |
+| 等待超时 | 同一主会话持续等待 2 分钟，按等待开始计时，多项待办只提醒一次 |
+| 任务失败 | 来源明确报告失败时。仅退出、取消、归档、无新活动或失去连接不会触发 |
+| 长任务完成 | 回合持续至少 5 分钟且正常结束。使用来源提供的开始时间，缺失时采用本次观察到的开始时间 |
+
+等待和长任务阈值均可设为 1 到 180 分钟。定时静默默认关闭，可跨午夜，按本地时间生效。静默期间和启动前已经触发的事件不会补发，手动测试不受定时静默限制。短时间内同时触发的事件会合并，失效的待发提醒会撤销。界面仅保留本次运行最近 30 条提醒的摘要。智能提醒和狐狸原有的表情、台词与待办计数分别控制。
+
+失败依据包括 ZCode 主回合失败、Codex 的 `turn_failed` 或 `task_failed`、Claude Code 主记录的 API 错误、DSH 回合错误及自定义来源的 `failed` 快照。若日志只留下中止信息或未提供完整时间，可能无法判定失败或长任务。轮询间完成并被后续状态覆盖的瞬时事件可能不显示。
+
+## 会话详情
+
+点击狐狸显示 3 秒台词，拖动移动位置。点击气泡打开会话详情，再点气泡或关闭按钮收起。详情按等你、活跃、最近完成排列，支持按来源筛选和展开单行。Codex 和 ZCode 只在打开时从本机数据库只读查询标题，无法取得时显示来源和短编号。
+
+气泡每 4.5 秒交替显示状态与来源，鼠标悬停暂停。减少动态效果时保留状态，点开详情可看来源。Codex 桌面版与 CLI 合并统计，使用 ChatGPT 结形图标。无可见会话的来源隐藏。当前会话数等于等你、活跃和十分钟内完成的主会话数之和，等待优先，同一会话的多项操作单独计数。
+
+### 点击会话跳转
+
+点会话主体跳转，点右侧箭头展开或收起短编号、时间与待办。成功发出跳转后关闭详情。失败时保留列表，在底部给出提示。只接受当前详情页中仍存在的 Agent 名称和会话 ID，不接收页面给出的 URL、进程号或命令。
+
+| 来源 | 定位方式 | 限制 |
+| --- | --- | --- |
+| Codex 桌面版 | 将 `codex://threads/<ID>` 交给本机 Codex | 仅桌面来源的有效会话 UUID。编辑器及来源不明的记录不猜测目标 |
+| Codex CLI、Claude Code | 从当前打开的 rollout 文件或 Claude 会话注册表定位进程，再核对所属终端 | 支持 Tern、iTerm2 和系统终端。进程退出、无终端、多重匹配或无法确定原窗口时只提示无法定位，不新建、恢复会话或展示命令 |
+| ZCode | 已聚焦的会话直接激活运行中的 ZCode，其他会话按侧栏标题匹配 | 需要当前桌面版的会话列表可访问，标题缺失或重名时停止 |
+| DSH | 在运行中的 DeepSeek Harness 侧栏查找唯一完全匹配的会话标题 | 列表未加载、会话被折叠、标题缺失或重名时可能无法定位 |
+
+系统终端和 iTerm2 通过原 TTY 选中标签，系统可能询问自动化权限。Tern 只提取对应 CLI 进程的数字型 `TERN_PANE`，在运行中窗口的在线块里核验后聚焦。ZCode 和 DSH 的侧栏定位依赖 macOS 辅助功能授权与客户端的界面结构。只对匹配的会话行发出按下动作，不模拟按键，不处理审批。桌宠不会更改其他 Agent 的权限或配置。
+
+## 配置和扩展 Agent
+
+可以在「桌宠设置…」的「Agent 管理」中直接操作。若需手动编辑，使用右键或托盘菜单中的「编辑 Agent 配置…」打开 `~/.zcode-pet/agents.json`。保存后自动重载。首次启动生成一个默认停用的示例。格式错误时当前进程沿用上次有效配置，菜单给出提示，错误字段可在同目录的 `app.log` 中查看。桌宠的通用偏好仍保存在 `config.json`。
+
+```json
+{
+  "version": 1,
+  "hidden": [],
+  "custom": [
+    {
+      "name": "Nova",
+      "enabled": true,
+      "color": "#7354D4",
+      "path": "M12 0L23 10L14 23L1 13ZM8 12L12 16L16 12L12 8Z",
+      "openUrl": "nova://sessions/{id}"
+    }
+  ]
+}
 ```
 
-这个仓库本身就是插件市场：`marketplace.json` 列出唯一的插件，插件在 `plugins/zcode-pet/`，桌宠程序就在里面。
+- `hidden` 可包含 `Codex`、`ZCode`、`Claude Code`、`DSH`。隐藏后不参加展示、计数和速度汇总。隐藏仅影响桌宠，不会停止 Agent。
+- `custom` 最多 32 项。名称以字母或汉字开头，最长 32 个字符，不能与已有来源重名。`enabled` 默认为 true。可选的 `path` 是 24 × 24 画布中的单条 SVG 路径数据，省略时用首字母。颜色为六位十六进制值。
+- `openUrl` 可省略。上面是虚构示例，需替换为目标应用实际支持的会话链接。只使用可信的应用协议或 HTTPS 模板，在固定主机名之后放一个 `{id}`。点击时仅替换经过编码的 ID。上报数据不能指定打开目标或执行脚本。
 
-**第一次启动要联网等一会儿。** 插件带着桌宠程序，但不带着运行它的 Electron（解压后 259 MB）。所以 ZCode 第一次启动这个插件时会下载一次 Electron `45.6.1`（约 115 MB），核对它的 SHA-256 之后才使用，解压到 `~/.zcode-pet/runtime/`。桌宠在那之后才出现，之前什么都不显示。下载失败就下次启动 ZCode 再试。这一步只发生一次，其余时候不联网。
+### 上报会话状态
 
-换了 Electron 版本的更新会再下载一次（从 0.2.0 或更早的版本升上来就是）。旧的那份留在 `~/.zcode-pet/runtime/` 里，可以删。
-
-之后她随 ZCode 一起出现、一起退出。
-
-## 卸载
-
-在 ZCode 里卸载插件并移除市场（设置 → 插件 → 已安装 → `zcode-pet` → 卸载，再到「发现」里移除 `zcode-pet-marketplace`），然后重启 ZCode。
-
-卸载不会动 `~/.zcode-pet`。想收回磁盘空间就把它删掉：里面有约 259 MB 的 Electron，设置和位置也在里面。
-
-## 设置
-
-设置都在 `~/.zcode-pet/config.json`，保存后立即生效：
-
-| 字段 | 默认 | 说明 |
-|---|---|---|
-| `enabled` | `true` | 显示桌宠 |
-| `scale` | `1.5` | 大小，`0.6`–`2.5` |
-| `volume` | `0.9` | 音量，`0`–`1` |
-| `sound` | `"duck"` | 音效，`"duck"` 或 `"fx1"` |
-| `bubble` | `true` | 点击和状态变化时说话 |
-| `tps` | `true` | 气泡里显示输出速度（见下） |
-
-托盘菜单里有同样的开关：
-
-- **隐藏桌宠 / 显示桌宠**
-- **大小**：很小、小、中（默认）、大、很大，选了立即生效并记住（写进 `config.json` 的 `scale`）
-- **显示速度**：气泡里的测速
-- **说话**：点击和状态变化时的台词
-- **打开设置文件夹**：打开 `~/.zcode-pet`
-- **退出**：随 ZCode 启动时显示“退出（随 ZCode 下次启动再出现）”
-
-除了大小，托盘里的改动只对这一次运行有效，不会写回 `config.json`。
-
-## 测速
-
-气泡里只显示你在 ZCode 里正开着的那个对话的速度：写的时候是估算（≈），这一轮结束后换成精确值（=）显示 12 秒。正开着的对话没在跑、别的对话在跑时，只显示“在忙 · 2”，不显示别人的数字。
-
-错过了精确值，把鼠标停在她身上，会再显示一次当前对话上一轮的精确值（盖“上轮”章），移开就收起。只记桌宠启动以后的回合，不写文件。
-
-有些请求量不出写字速度：中转站把回复攒着最后一下发过来，或者模型先在后台思考、思考内容不显示但照样计入输出。这样的请求单算会是上千 tok/s，她会把它剔掉；一整轮都是这种请求时，改为从发出请求开始计时，并标“含等待”。
-
-ZCode 按可见正文估出来的实时速度，只有和这一轮已完成请求的速度在同一量级（一半到两倍之间）时才显示，差得远就显示已完成请求的速度。这一轮还没有请求完成时没有对照，估算照常显示。有的模型（目前是 Claude Opus）的输出大部分不出现在可见正文里，估算经常对不上，这时你看到的多半是已完成请求的速度。
-
-## 平台支持
-
-目前只支持 macOS 13 或更高版本（Apple 芯片），和 ZCode 自己的要求一样。
-
-其他系统上插件可以装，但不会去下载 Electron，桌宠不出现，ZCode 的扩展日志里会有一行说明。Windows 和 Linux 的桌宠窗口代码还在，但没有在插件市场这种装法下验证过，也没有为它们准备 Electron：Linux 上 Wayland 不能让应用自己摆放窗口，也做不到“透明处穿透、不透明处可点”。
-
-## 和 Canvas 的关系
-
-zcode-pet 是从 [ZCode Canvas](https://github.com/Kevinzzz6/zcode-canvas) 的桌宠拆出来的独立应用，保留了她的样子、气泡、台词、音效和测速。
-
-拆出来之后两边各自演进，读数规则、安装方式和运行方式都不一样了，Canvas 的文档和设计说明不适用于这里；这里的行为以这份 README 为准。
-
-- Canvas 修改 ZCode 的 `app.asar` 来换肤，macOS 上打补丁期间 Computer Use 用不了；zcode-pet 不碰 ZCode 的任何文件，也不重签名，所以能和 Computer Use 共存。
-- Canvas 的桌宠住在 ZCode 主进程里，随 ZCode 窗口出现和退出；zcode-pet 是独立应用，由 ZCode 插件启动。
-- 两个可以只装一个。同时开着会看到两只桌宠，关掉其中一个即可。
-
-她的文件都在 `~/.zcode-pet/`：`config.json`、`pet-position.json`、`app.log`、`alive`、`inbox/`、`runtime/`（Electron）。运行时对 ZCode 只读，不读对话内容，不开端口。唯一的联网是第一次启动时下载 Electron。
-
-## 开发
-
-需要 Node.js 20 或更高版本。`electron` 这个开发依赖只为类型定义而装：它自己声明要 Node 22.12 以上，更低的版本上安装时会多一条版本警告，不影响使用。
+新增来源需要将自身状态转换为桌宠能读取的快照。可以从该来源的回调向随应用提供的上报器传入一条 JSON，需本机安装 Node.js 20 或更高版本。启用上述示例后可以这样试用。
 
 ```sh
-npm ci
-npm run build        # 把插件就地构建到 plugins/zcode-pet，并给两个清单写上版本号
+printf '%s\n' '{"id":"demo-1","status":"waiting","title":"接口回归","actions":["command","question"]}' |
+  node "$HOME/Applications/Agent Pet.app/Contents/Resources/app/report.cjs" Nova
+```
+
+也可直接原子替换 `~/.zcode-pet/agents/Nova/<任意文件名>.json`，每个主会话使用一个固定文件。上报器自动填充当前毫秒时间戳 `at`，直接写入时必须提供它。
+
+| 字段 | 约定 |
+| --- | --- |
+| `id` | 必填，同一来源中的稳定会话编号，最长 160 个字符。支持字母、数字、下划线、连字符，非首位还可使用 `. : @ +` |
+| `status` | 必填，`active`、`waiting` 或 `done`。等待只算一个会话，操作数另计。也可使用 `failed` 明确报告失败。活跃、完成和失败保留 10 分钟，等待保留 4 小时。持续运行时定期更新 |
+| `title` | 可选的短标题，请勿包含命令、路径或敏感正文 |
+| `actions` | 等待时可选，支持 `bash`、`edit`、`plan`、`question`、`command`、`network`、`permission`、`mcp`、`other` |
+| `tps` | 可选，正数，单位为输出 token/s。等待时不贡献速度，读数在 12 秒后过期 |
+
+每个来源读取最近更新的至多 512 个普通 JSON 文件，每个最大 16 KiB，忽略软链接和格式错误的文件。相同来源与 ID 以最新 `at` 为准。过期文件不显示，生产者可清理自身的旧快照。使用临时文件加重命名后通常一秒内出现，直接原地改写最多需等待约 6 秒。
+
+## Claude Code
+
+支持本机 Claude Code CLI 交互会话和 `-p`，按 `CLAUDE_CONFIG_DIR` 或默认 `~/.claude` 读取。无需注册 Hook。气泡按来源每页最多展示两个 SVG 标志，空来源自动隐藏，详情可按 Claude 筛选。
+
+- 在 2.1.332 验证。只读取 sessions 目录的数字 PID JSON 和 projects 下一级项目目录内近期主日志的末尾（最多 512 KiB）。活跃与等待依赖存活进程的 busy / waiting 状态。状态文件格式发生变化时可能漏报。超过 4 小时未更新的状态会被忽略。
+- 同一主会话的等待按一个当前提示计数。仅有工具调用不触发提醒。明确的提问与审批可显示类型，不提供代审批。完成需要主日志中的 end_turn 或 stop_sequence，保留十分钟，排除子会话和错误响应。
+- 优先使用自定义标题，否则用短编号。不会把工具参数、问题正文或工作目录传给详情页。
+- 生成中无数值时显示省略号。按主请求的 api-request.id 与 assistant.requestRef 配对，用最后一块的 output_tokens 除以请求到该块的秒数。相同请求的多个内容块只算一次。结果包含首 token 等待，排除请求之间的工具执行和人工确认耗时。
+- 显示最近一次请求的平均速度（≈ tok/s），随新响应更新，最长保留 12 秒。等待中的会话不贡献速度，可用读数和 Codex、ZCode 一起求和。未匹配、失败、少于 250 ms 或缺少有效 token 数的请求不出数。旧版日志或超出尾部读取窗口时可能没有速度。
+
+## DeepSeek Harness（DSH）
+
+- 按 `DSH_HOME` 或 `~/.dsh` 读取 sessions 下 v4 的 JSONL 和 Zstandard 压缩日志，按会话 ID 去重，排除子 Agent、继承前缀和 workspace.json 中的归档会话。无需配置 Hook。气泡使用 DSH 鲸鱼 SVG，详情筛选为 DSH，名称为 DeepSeek Harness。图标来源为本机 DeepSeek Harness 0.2.2-rc.5 的 FishLogo，许可随页面脚本分发。
+- turn/start 进入活跃，turn/end 仅将 completed 计为最近完成。按 ID 配对 approval/asked、approval/decided，以及 ask_user_question 的调用、工具结果和延迟作答。等待时不重复计活跃。提醒受日志落盘时间影响，快速请求可能在一次轮询中已解决。
+- 按最新成功模型响应的 outputTokens 与首次文本至流结束的时间估算速度。流式区间不可用或不足 250 ms 时回退到步骤耗时，仍不足 250 ms 不显示。每个会话最长保留 12 秒，等待时停止贡献速度。未记录用量或没有新响应时无法逐 token 实时更新。
+- 本机验证使用 0.2.2-rc.5 CLI 和本地模拟模型，桌面端使用同格式文件。仅读取 v4，单个压缩帧超过 8 MiB 或解压块超过 64 MiB 时可能缺失后续事件。运行 DSH 压缩日志测试需要支持 node:zlib Zstandard 的 Node.js，建议 Node.js 24。
+
+## 构建与验收
+
+macOS 打包需要 Xcode 命令行工具中的 Swift 编译器。构建后从仓库根目录运行以下界面测试。它使用独立目录和模拟会话，拦截外部跳转。设置 `KEEP_PET_FIXTURE=1` 可保留临时截图。
+
+```sh
+"$HOME/.zcode-pet/runtime/electron-45.6.1/Electron.app/Contents/MacOS/Electron" scripts/smoke-jump.cjs
+"$HOME/.zcode-pet/runtime/electron-45.6.1/Electron.app/Contents/MacOS/Electron" scripts/smoke-preferences.cjs
+```
+
+使用 Node.js 20 及以上，安装依赖后运行以下命令。默认使用旧插件已缓存的 Electron 45.6.1，也可设置 ELECTRON_APP 指向本地 Electron.app。生成的包使用本机临时签名，仅供本机使用。
+
+```sh
 npm run typecheck
-npm test             # 加上 ZCODE_PET_LIVE=1 会再向 Electron 的发布方核对写死的校验值
+npm test
+npm run package:mac
+bash scripts/smoke-mac.sh
 ```
 
-`plugins/zcode-pet/` 里的 `extension.js` 和 `app/` 是构建产物，要提交。ZCode 从市场安装插件时不构建任何东西，仓库里是什么就跑什么。改了源码就重新构建，把产物和源码一起提交；CI 会重新构建一遍，检查提交的产物和源码对得上。
+产物位于 `release/Agent Pet.app`。隔离测试启动两个实例，检查单实例、插件收发、断开后窗口存活。测试不改动系统登录项。启动参数 `--enable-login` 可在首次启动时显式注册登录项。
 
-想在 ZCode 里试自己的改动，先构建，再用 `npm run pet -- <command>`：
+## ZCode 兼容
 
-```sh
-npm run pet -- install    # 把 marketplace.json 和 plugins/zcode-pet 复制到 ~/.zcode-pet/marketplace，再用 ZCode 的插件管理登记它
-npm run pet -- status     # 插件是否装好、Electron 在不在、应用是否在运行
-npm run pet -- start      # 不经过 ZCode 的扩展，直接启动；从托盘退出
-npm run pet -- uninstall [--purge]
-```
+新版 ZCode 的审批、提问、计划确认和 MCP 交互按会话编号与请求编号配对，收到答复或取消事件后逐项撤下。普通 Bash 调用不会生成待办。桌宠从 `~/.zai/rust-cli/log/` 读取交互事件，兼容迁移前的 `~/.zcode/rust-cli/log/`。只读核对同一目录根下 `cli/db/store.sqlite` 的当前回合和归档状态，回合结束时清除遗漏的待办。数据库不可用时继续跟踪交互日志。重启时最多读取最近 4 小时内当天及前一天各自末尾的 4 MiB 日志，超出范围的旧请求可能无法恢复。
 
-`install` 不会修改 ZCode 的配置文件。它会自己找 ZCode 的命令行：`ZCODE_CLI` 环境变量、PATH 上的 `zcode`，或 macOS 上 ZCode.app 内置的那份。找不到或某一步失败时，它会打印在 ZCode 界面里手动添加的步骤，并以退出码 1 结束。
+旧版 ZCode 仍读取 `~/.zcode/cli/log/`。仅在当前回合有日志活动时通过 Bash 的预执行 Hook 推断保护模式审批，回合结束后相同编号的 Hook 不会单独重启计数。自定义 `ZCODE_LOG_DIR` 后仅跟踪指定日志目录。桌宠不会代替你答复、拒绝或执行任何操作。
 
-不带扩展启动的那只不知道你正开着哪个对话，也没有 ZCode 的实时速度：只有一个对话在跑时才显示速度，几个同时跑时只显示“在忙 · 2”，悬停也看不到上一轮。已经有一只在跑时不会出现两只：ZCode 拉起的实例优先。
+原版插件会抢占桌宠进程。首次迁移前先备份已安装插件，使用此项目构建的 `plugins/zcode-pet/extension.js` 替代旧扩展入口。已加载旧扩展时，可用 `dist/legacy-relay.cjs` 作为旧版子进程入口转发事件，直到 ZCode 下次重启。新扩展不再拉起子进程。更新或重装上游插件可能恢复旧行为，需重新核对入口。独立版与旧版共用单实例锁。
 
-### 换一个 Electron 版本
+回退时先取消登录自启并退出独立版，恢复备份中的 extension.js 和 app/main.cjs，保存工作后重启 ZCode。保留 ~/.zcode-pet 目录，避免丢失配置。
 
-改 `src/plugin/runtime.ts` 里 `RUNTIME` 的版本号和 SHA-256（取自该版本发布的 `SHASUMS256.txt`），把 `package.json` 里的开发依赖 `electron` 升到同一个大版本（只用它的类型定义），再用 `ZCODE_PET_LIVE=1 npm test` 核对。Electron 按版本号各放一个文件夹：已经装过旧版 Electron 的机器会再下载一次，旧的那份留在 `~/.zcode-pet/runtime/`，可以删。
+原插件文档与历史改动见 [原插件说明](docs/original-plugin.md)。其中的启动方式只适用于旧版。
 
-## 致谢
+## Codex
 
-形象、气泡、台词和音效来自 [zcode-fox-widget](https://github.com/pigeon189/zcode-fox-widget)（MIT）及其上游 [DeepSeek-Balance-Whale-Widget](https://github.com/MeteorNOX/DeepSeek-Balance-Whale-Widget)。
+自动读取 CODEX_HOME 下的 sessions 目录，默认为 ~/.codex/sessions。无需修改 Codex 或安装 Hooks。气泡显示 ZCode 与 Codex 的合计，右键和托盘菜单单列 Codex 的活跃、最近十分钟完成、待回答问题数。关闭显示速度不影响会话统计。隐藏桌宠会暂停跟踪。
 
-## 许可
+- 启动时只检查近四小时有变动的日志，每份最多从尾部回读 4 MiB，读取头部元数据用于识别主会话。依赖本机 JSONL 格式，未落盘的远程或临时会话不显示。监听增量并每 30 秒补扫。过大的单行可能略过，启动前很早发出的未答问题可能无法还原。
+- task_started 开始，task_complete 完成，turn_aborted 中止。无后续事件的活动十分钟过期。异步提问在实际答复、回合结束或四小时超时后清除。审批提醒另由下方 Hook 补充。
+- 按回合累计输出 Token 增量除以墙钟时间，包括工具等待，显示估算值。30 秒无新样本暂停显示，完成后保留 12 秒。子 Agent 不单独计数。日志只新增 Codex 汇总数量，不写入问题、命令或答复内容。
 
-[MIT](LICENSE)
+### Codex 审批提醒
+
+本机用户级配置位于 `~/.codex/hooks.json`，脚本位于 `~/.codex/agent-pet/observer.cjs`。首次安装后在 Codex 设置的 Hooks 页或 CLI 的 `/hooks` 审核来自此脚本的五项定义。仅在配置不存在时运行 `node scripts/register-codex.mjs`。脚本不输出决策、不联网，仅读取标准输入并将会话、回合、调用标识、类型、时间与工具指纹发往用户私有的本地套接字。无桌宠时忽略事件。禁用时在 Hooks 列表停用这五项即可。
+
+PermissionRequest 提示命令、文件变更、网络、MCP 工具等审批。PreToolUse 用于关联调用 ID 和识别 request_permissions。PostToolUse、日志中的工具返回、Stop、Interrupt 与回合切换负责清理。需要本机有对应主会话日志。两秒内已解决的请求不显示。明确标明自动审核的请求跳过。没有标记的慢速自动审批、已批准的长命令可能直到工具结束才消除。拒绝后若缺少匹配标识和输出，提醒可能持续至回合结束或超时。网络类型缺少上下文时可能显示为命令。桌宠重启不会恢复之前的审批。独立 MCP 表单、URL 授权和客户端计划执行确认未通过这些 Hook 暴露。普通用户提问仍读日志。
+
+当 turn_context.approvals_reviewer 为 auto_review 时，过滤该回合的命令、网络与编辑审批，以免长时间自动审核触发提醒。普通提问与 MCP 确认仍单独处理。若自动审核转交人工且没有新的明确标识，桌宠可能漏报。
+
+### 状态数字
+
+状态行和托盘里的活跃、等你、完成均按主会话去重，同一会话同时有多项操作时优先计入等你，全部处理后才回到活跃。完成只包含最近十分钟成功结束且未重新开始的会话。上方操作提示仍按卡片计数。例如同一会话两个审批显示「等你 1」和「等你处理 2 项」。ZCode 子任务按 parentSessionId 归并，缺少父标识时仅显示操作。累计会话数包含已中断、已归档、超时或较早完成的会话，因此可能大于三种状态之和。

@@ -9,11 +9,13 @@
 //   as the settings change (main.ts passes 1 as the page count), and its close is never prevented.
 // - Its own non-persistent session partition: only this app's preload is loaded, nothing is kept
 //   between runs, and it shares no session with any other page.
+// - She is in screenshots and recordings unless config.json's `capture` is off: ZCode's Computer Use
+//   has to see and reach its targets on screen, and she must not be in its picture then.
 import type { BaseWindow, BaseWindowConstructorOptions, IpcMain, IpcMainEvent, PowerMonitor, Rectangle, Screen, WebContents, WebContentsView } from "electron";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { petBase, type ResolvedPet } from "../shared/pet.ts";
-import { CHANNEL_PET_DRAG, CHANNEL_PET_FACING, CHANNEL_PET_HOVER, CHANNEL_PET_LOG, CHANNEL_PET_POINTER, CHANNEL_PET_PROBE } from "../shared/protocol.ts";
+import { CHANNEL_PET_DRAG, CHANNEL_PET_FACING, CHANNEL_PET_HOVER, CHANNEL_PET_LOG, CHANNEL_PET_MENU, CHANNEL_PET_POINTER, CHANNEL_PET_PROBE } from "../shared/protocol.ts";
 import { boundsFromPosition, chooseArea, facesLeft, parseDesktopPosition, positionFromBounds, snapToArea, type DesktopPetPosition } from "./pet-desktop-position.ts";
 import { decidePointer, parsePointerReport, POINTER_TIMING, probePoint, type PointerMode, type PointerReport, type PointerState } from "./pet-pointer.ts";
 
@@ -35,6 +37,8 @@ export interface DesktopPetDeps {
   preload: string;
   /** Where the position is kept: the app's own directory (~/.zcode-pet), never localStorage. */
   positionFile: string;
+  /** Asked for when she is right-clicked: her menu, at the cursor. */
+  menu(): void;
   log(message: string): void;
   platform?: NodeJS.Platform;
 }
@@ -58,6 +62,8 @@ interface Shown {
   contents: WebContents;
   scale: number;
   size: number;
+  /** Whether screenshots and recordings show her, as last set on the window. */
+  capture: boolean;
   report: PointerReport | null;
   pointer: PointerState;
   applied: PointerMode | null;
@@ -77,10 +83,10 @@ export function desktopWindowOptions(platform: NodeJS.Platform): BaseWindowConst
   return platform === "darwin" ? { ...DESKTOP_WINDOW_OPTIONS, type: "panel" } : { ...DESKTOP_WINDOW_OPTIONS };
 }
 
-export function createDesktopPet({ electron, page, preload, positionFile, log, platform = process.platform }: DesktopPetDeps) {
+export function createDesktopPet({ electron, page, preload, positionFile, log, menu, platform = process.platform }: DesktopPetDeps) {
   const { BaseWindow: Window, WebContentsView: View, screen } = electron;
   let shown: Shown | null = null;
-  let wanted: { scale: number } | null = null;
+  let wanted: { scale: number; capture: boolean } | null = null;
 
   const guard = <A extends unknown[]>(where: string, action: (...args: A) => void) => (...args: A) => {
     try { action(...args); } catch (error) { log(`desktop pet ${where}: ${String(error)}`); }
@@ -134,7 +140,14 @@ export function createDesktopPet({ electron, page, preload, positionFile, log, p
     if (!target.contents.isDestroyed()) target.contents.send(CHANNEL_PET_FACING, facesLeft(position));
   }
 
-  function create(scale: number) {
+  /** Set on the window that is up: rebuilding her for it would blink, and drop what the page is showing. */
+  function setCapture(target: Shown, capture: boolean) {
+    if (target.capture === capture || target.win.isDestroyed()) return;
+    target.capture = capture;
+    target.win.setContentProtection(!capture);
+  }
+
+  function create(scale: number, capture: boolean) {
     const position = readPosition();
     const area = chooseArea(position, screen.getAllDisplays().map((display) => display.workArea), screen.getPrimaryDisplay().workArea);
     const size = Math.round(petBase(area.width, area.height, scale));
@@ -144,8 +157,9 @@ export function createDesktopPet({ electron, page, preload, positionFile, log, p
     try {
       // Windows rounds a fresh frameless window up by a few px at fractional scaling; set it exactly.
       win.setBounds(bounds);
-      // ZCode's Computer Use has to see and reach its targets on screen: she must not be in the picture.
-      win.setContentProtection(true);
+      // ZCode's Computer Use has to see and reach its targets on screen: with `capture` off she is kept
+      // out of its pictures.
+      win.setContentProtection(!capture);
       win.setIgnoreMouseEvents(true);
       const view = new View({
         webPreferences: { partition: DESKTOP_PET_PARTITION, contextIsolation: true, nodeIntegration: false, sandbox: true, preload },
@@ -155,7 +169,7 @@ export function createDesktopPet({ electron, page, preload, positionFile, log, p
       win.contentView.addChildView(view);
       const content = win.getContentBounds();
       view.setBounds({ x: 0, y: 0, width: content.width, height: content.height });
-      const target: Shown = { win, contents, scale, size, report: null, pointer: { mode: "through", near: false }, applied: "through", hover: false, drag: null, timers: [] };
+      const target: Shown = { win, contents, scale, size, capture, report: null, pointer: { mode: "through", near: false }, applied: "through", hover: false, drag: null, timers: [] };
       const owned = contents;
       win.on("closed", guard("closed", () => {
         for (const timer of target.timers) clearInterval(timer);
@@ -188,8 +202,11 @@ export function createDesktopPet({ electron, page, preload, positionFile, log, p
       win.showInactive();
       win.setAlwaysOnTop(true, "screen-saver");
       void owned.loadFile(page).catch(guard("load", (error: unknown) => {
+        // Cut short by this window's own teardown (a rebuild in a new geometry, the pet turned off):
+        // the closed event has closed the page, and what comes next is already on its way.
+        if (win.isDestroyed()) return;
         log(`desktop pet page failed to load: ${String(error)}; hidden until the next change`);
-        if (!win.isDestroyed()) win.destroy();
+        win.destroy();
       }));
     } catch (error) {
       if (contents && !contents.isDestroyed()) contents.close();
@@ -210,7 +227,7 @@ export function createDesktopPet({ electron, page, preload, positionFile, log, p
   function recreate() {
     if (!shown || !wanted) return;
     destroy();
-    create(wanted.scale);
+    create(wanted.scale, wanted.capture);
   }
 
   const fromPage = (event: IpcMainEvent) => !!shown && !shown.contents.isDestroyed() && event.sender === shown.contents;
@@ -253,6 +270,10 @@ export function createDesktopPet({ electron, page, preload, positionFile, log, p
   electron.ipcMain.on(CHANNEL_PET_LOG, guard("log", (event: IpcMainEvent, message: unknown) => {
     if (fromPage(event) && typeof message === "string") log(`desktop pet page: ${message.slice(0, 1000)}`);
   }));
+  // Her menu, where the cursor is: asked for by the page when she is right-clicked.
+  electron.ipcMain.on(CHANNEL_PET_MENU, guard("menu", (event: IpcMainEvent) => {
+    if (fromPage(event)) menu();
+  }));
   // New sizes and scaling: rebuild in the new geometry rather than patch the old window.
   screen.on("display-metrics-changed", guard("display", recreate));
   screen.on("display-added", guard("display", recreate));
@@ -266,13 +287,16 @@ export function createDesktopPet({ electron, page, preload, positionFile, log, p
      * page keeps her gone rather than leaving an invisible window behind.
      */
     sync: guard("sync", (pet: ResolvedPet, mainPages: number) => {
-      wanted = pet.enabled && pet.desktop && mainPages > 0 ? { scale: pet.scale } : null;
+      wanted = pet.enabled && pet.desktop && mainPages > 0 ? { scale: pet.scale, capture: pet.capture } : null;
       if (!wanted) return destroy();
       if (shown && shown.scale !== wanted.scale) destroy();
-      if (!shown) create(wanted.scale);
+      if (!shown) create(wanted.scale, wanted.capture);
+      else setCapture(shown, wanted.capture);
     }),
     /** The pet page, for pushing payloads; null while there is none. */
     contents: (): WebContents | null => (shown && !shown.contents.isDestroyed() ? shown.contents : null),
+    /** Her window, for her menu; null while there is none. */
+    window: (): BaseWindow | null => (shown && !shown.win.isDestroyed() ? shown.win : null),
     /** Identity, not URL: only this exact webContents counts as the pet page. */
     isPage: (sender: unknown): boolean => !!shown && !shown.contents.isDestroyed() && sender === shown.contents,
   };

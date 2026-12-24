@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self';"
+    />
+    <title>Agent Pet 设置</title>
+    <link rel="stylesheet" href="preferences.css" />
+  </head>
+  <body>
+    <aside>
+      <div class="brand"><img src="pets/fox/fox.png" alt="" />Agent Pet</div>
+      <nav aria-label="设置分类"></nav>
+      <div class="bottom"><button id="folder">设置文件夹</button><span id="running"></span></div>
+    </aside>
+    <main>
+      <header>
+        <div>
+          <h1></h1>
+          <div id="subtitle"></div>
+        </div>
+        <div id="tools"></div>
+      </header>
+      <div id="issue" role="alert" hidden></div>
+      <section id="content" aria-label="设置内容"></section>
+    </main>
+    <div id="toast" role="status" hidden></div>
+    <dialog aria-labelledby="editor-title"></dialog>
+    <script src="preferences-page.js"></script>
+  </body>
+</html>

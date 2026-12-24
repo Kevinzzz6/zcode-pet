@@ -25,11 +25,11 @@ test("a missing config file is all defaults; anything but an object is ignored",
 });
 
 test("the app is on unless turned off, and on the desktop whenever it can be", () => {
-  assert.deepEqual(resolveSettings({}, true), { enabled: true, scale: 1.5, volume: 0.9, sound: "duck", bubble: true, tps: true, desktop: true });
+  assert.deepEqual(resolveSettings({}, true), { enabled: true, scale: 1.5, volume: 0.9, sound: "duck", bubble: true, tps: true, desktop: true, capture: true });
   assert.equal(resolveSettings({ enabled: false }, true).enabled, false);
   assert.equal(resolveSettings({ desktop: false }, true).desktop, true, "the desktop pet is the whole app, so it is always on where it can be");
   assert.equal(resolveSettings({}, false).desktop, false, "unsupported platforms cannot show it");
-  assert.deepEqual(resolveSettings({ scale: 9, volume: -1, sound: "loud", bubble: false, tps: false } as unknown as PetSpec, true), { enabled: true, scale: 2.5, volume: 0, sound: "duck", bubble: false, tps: false, desktop: true });
+  assert.deepEqual(resolveSettings({ scale: 9, volume: -1, sound: "loud", bubble: false, tps: false, capture: false } as unknown as PetSpec, true), { enabled: true, scale: 2.5, volume: 0, sound: "duck", bubble: false, tps: false, desktop: true, capture: false });
 });
 
 test("the tray's size goes into config.json, keeping the rest; a broken file is left alone", () => {
