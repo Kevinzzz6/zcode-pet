@@ -12,7 +12,8 @@
     "build": "node scripts/build.mjs",
     "typecheck": "tsc --noEmit",
     "test": "node --import tsx --test test/*.test.ts",
-    "pet": "node dist/cli.js"
+    "pet": "node dist/cli.js",
+    "package:mac": "bash scripts/package-mac.sh"
   },
   "devDependencies": {
     "@types/node": "^22.20.4",

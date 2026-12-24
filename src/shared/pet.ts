@@ -1,6 +1,7 @@
 // The desktop pet's settings (config.json `pet`) and the payload the runtime sends to the page.
 // Pure, no node or DOM imports: the main process, the preload and the panel all use it.
-import { PET_MOODS, type PetMood } from "./pet-state.ts";
+import { agentCounts, validName, validBadge, type Badges } from "./session.ts";
+import { PET_MOODS, WAITING_KINDS, type PetMood, type WaitingKind } from "./pet-state.ts";
 import { decodeView, type TpsView } from "./pet-tps.ts";
 import { PROTOCOL_VERSION } from "./protocol.ts";
 
@@ -24,6 +25,8 @@ export interface PetSpec {
   tps?: boolean;
   /** One pet on the desktop, always, in the app's own window. */
   desktop?: boolean;
+  /** Screenshots and screen recordings show her. Off keeps her out of them. */
+  capture?: boolean;
 }
 
 export interface ResolvedPet {
@@ -35,6 +38,8 @@ export interface ResolvedPet {
   tps: boolean;
   /** Desktop mode in effect: asked for, and available on this platform. */
   desktop: boolean;
+  /** Whether screenshots and screen recordings show her (PetSpec `capture`). */
+  capture: boolean;
 }
 
 /**
@@ -80,6 +85,7 @@ export function resolvePet(spec: unknown, canvasEnabled = true, desktopAvailable
     bubble: own.bubble !== false,
     tps: own.tps !== false,
     desktop: desktopAvailable && own.desktop === true,
+    capture: own.capture !== false,
   };
 }
 
@@ -88,7 +94,7 @@ export function parsePetPatch(raw: unknown): PetSpec {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error("invalid pet request");
   const patch: PetSpec = {};
   for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
-    if ((key === "enabled" || key === "bubble" || key === "tps" || key === "desktop") && typeof value === "boolean") patch[key] = value;
+    if ((key === "enabled" || key === "bubble" || key === "tps" || key === "desktop" || key === "capture") && typeof value === "boolean") patch[key] = value;
     else if (key === "scale" && typeof value === "number" && value >= PET_SCALE.min && value <= PET_SCALE.max) patch.scale = value;
     else if (key === "volume" && typeof value === "number" && value >= 0 && value <= 1) patch.volume = value;
     else if (key === "sound" && PET_SOUNDS.includes(value as PetSound)) patch.sound = value as PetSound;
@@ -110,17 +116,75 @@ export interface PetPayload {
   assets: PetAssets;
   /** The speed readout; null while there is none, or with the readout off. */
   tps: TpsView | null;
+  /** What the bubble's status row counts; null while the pet is off. */
+  badges?: Badges;
+  agents?: import("./session.ts").AgentCounts;
+  counts: SessionCounts | null;
 }
 
-export function encodePet(pet: ResolvedPet, mood: PetMood, assets: PetAssets, tps: TpsView | null = null): PetPayload {
-  return { v: PROTOCOL_VERSION, pet, mood, assets, tps };
+/** The status row's figures (shared/pet-state.ts). */
+export interface SessionCounts {
+  /** The main conversations seen since the pet was turned on. */
+  total: number;
+  /** Running main conversations without pending user actions. */
+  active: number;
+  /** Those whose turn ended within the last ten minutes, and that are not running one. */
+  done: number;
+  /** Unique main conversations needing attention. */
+  waitingSessions: number;
+  /** Action counts, only for the action line and its breakdown. */
+  waiting: Partial<Record<WaitingKind, number>>;
+}
+
+/** How many cards the counts say wait for the user. */
+export function waitingTotal(counts: SessionCounts | null): number {
+  let total = 0;
+  for (const n of Object.values(counts?.waiting ?? {})) total += n ?? 0;
+  return total;
+}
+
+export function encodePet(pet: ResolvedPet, mood: PetMood, assets: PetAssets, tps: TpsView | null = null, counts: SessionCounts | null = null): PetPayload {
+  return { v: PROTOCOL_VERSION, pet, mood, assets, tps, counts };
+}
+
+/** Counts that would look the same. */
+export function sameCounts(a: SessionCounts | null, b: SessionCounts | null): boolean {
+  if (!a || !b) return a === b;
+  return a.total === b.total && a.active === b.active && a.done === b.done && a.waitingSessions === b.waitingSessions
+    && WAITING_KINDS.every((kind) => (a.waiting[kind] ?? 0) === (b.waiting[kind] ?? 0));
+}
+
+/** A count as sent: a whole number above zero, else 0. */
+const tally = (value: unknown): number => (typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : 0);
+
+/** Null unless it is counts this version would send; checked by the page. */
+export function decodeCounts(raw: unknown): SessionCounts | null {
+  if (!raw || typeof raw !== "object") return null;
+  const { total, active, done, waitingSessions, waiting } = raw as { total?: unknown; active?: unknown; done?: unknown; waitingSessions?: unknown; waiting?: unknown };
+  const counts: SessionCounts = { total: tally(total), active: tally(active), done: tally(done), waitingSessions: tally(waitingSessions), waiting: {} };
+  if (waiting && typeof waiting === "object") {
+    for (const [kind, value] of Object.entries(waiting)) {
+      if ((WAITING_KINDS as readonly string[]).includes(kind) && tally(value) > 0) counts.waiting[kind as WaitingKind] = tally(value);
+    }
+  }
+  return counts;
 }
 
 /** Null for anything but the current protocol: a newer main is ignored until ZCode restarts. */
 export function decodePet(payload: unknown): Omit<PetPayload, "v"> | null {
   if (!payload || typeof payload !== "object") return null;
-  const { v, pet, mood, assets, tps } = payload as Partial<PetPayload>;
+  const { v, pet, mood, assets, tps, counts, agents, badges } = payload as Partial<PetPayload>;
   if (v !== PROTOCOL_VERSION || !pet || !assets || !PET_MOODS.includes(mood as PetMood)) return null;
   // Whether desktop mode applies was decided by the main process; only the shape is checked here.
-  return { pet: resolvePet(pet, true, true), mood: mood as PetMood, assets, tps: decodeView(tps) };
+  const view: Omit<PetPayload, "v"> = { pet: resolvePet(pet, true, true), mood: mood as PetMood, assets, tps: decodeView(tps), counts: decodeCounts(counts) };
+  if (agents) {
+    view.agents = agentCounts([],Object.keys(agents).filter(validName));
+    for (const [name, count] of Object.entries(agents)) if (validName(name)) view.agents[name] = tally(count);
+  }
+  if (badges) {
+    view.badges = {};
+    for (const [name, badge] of Object.entries(badges))
+      if (validName(name) && view.agents?.[name] && validBadge(badge)) view.badges[name] = badge;
+  }
+  return view;
 }

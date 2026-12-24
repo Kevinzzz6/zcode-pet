@@ -1,30 +1,37 @@
 // What the desktop pet looks like and how she reacts, filling the pet app's transparent window
 // (pet-desktop-page.ts). zcode-fox-widget's fox, her bubble and press sounds, plus a mood and a
-// speed readout driven by the app's main process. Owned DOM only, in a closed Shadow DOM; where the
+// status panel driven by the app's main process. Owned DOM only, in a closed Shadow DOM; where the
 // box sits and what a drag moves is up to the main process.
-import type { PetMood } from "../shared/pet-state.ts";
+import { type PetMood } from "../shared/pet-state.ts";
 import type { PetTps, TpsView } from "../shared/pet-tps.ts";
-import type { PetAssets, ResolvedPet } from "../shared/pet.ts";
-import { moodLine, randomLine, type PetLine } from "./pet-quotes.ts";
-import { createReadout, readoutStyle } from "./pet-readout.ts";
+import type { PetAssets, ResolvedPet, SessionCounts } from "../shared/pet.ts";
+import { waitingTotal } from "../shared/pet.ts";
+import { moodLine, randomLine, runningWord, type PetLine } from "./pet-quotes.ts";
+import { createPanel, panelStyle } from "./pet-panel.ts";
 
 export interface PetView {
+  badges?: import("../shared/session.ts").Badges;
+  agents?: import("../shared/session.ts").AgentCounts;
   pet: ResolvedPet;
   mood: PetMood;
   assets: PetAssets;
   tps: TpsView | null;
+  /** What the status row counts; null while the pet is off. */
+  counts: SessionCounts | null;
 }
 
-const BUBBLE_MS = 5000;
+const BUBBLE_MS = 3000;
 /** The pointer rests on her this long before the last figure comes back, and is gone this long before it goes. */
 const HOVER_IN_MS = 300;
 const HOVER_OUT_MS = 250;
-const DRAG_THRESHOLD = 5;
+const DRAG_THRESHOLD = 6;
 /** Pixels at or below this alpha let clicks through, as in the fox widget. */
 const ALPHA_HIT = 10;
 const MASK_SIZE = 152;
 /** Moods the pet announces in a bubble. */
 const ANNOUNCED: ReadonlySet<PetMood> = new Set(["waiting", "done", "error"]);
+/** Moods in which conversations run: the word for her work (pet-quotes.ts runningWord) is said then. */
+const RUNNING: ReadonlySet<PetMood> = new Set(["thinking", "working"]);
 
 const style = `
 :host{all:initial}
@@ -61,26 +68,36 @@ const style = `
 @keyframes cheer{0%,100%{transform:none}40%{transform:translateY(-14%) scale(.97,1.03)}70%{transform:scale(1.05,.95)}}
 @keyframes shake{0%,100%{transform:none}20%,60%{transform:translateX(-4%)}40%,80%{transform:translateX(4%)}}
 @keyframes droop{to{transform:translateY(4%) scale(1.02,.96);filter:saturate(.7)}}
-@media (prefers-reduced-motion:reduce){.pet .figure{animation:none!important}.body,.badge,.pet{transition:none}}
-/* The speed readout alone keeps to a smaller bubble, shrunk toward her head along the tail. */
-.bubble{position:absolute;left:0;top:0;width:100%;aspect-ratio:1026/700;pointer-events:none;transform-origin:43% 92%;transition:transform .4s cubic-bezier(.34,1.56,.64,1)}
-.bubble.mini{transform:scale(.7)}
+@media (prefers-reduced-motion:reduce){.pet .figure{animation:none!important}.body,.badge,.pet,.say{transition:none}}
+/* One bubble for a line, the status panel, or a line above it: always its full size. */
+.bubble{position:absolute;left:0;top:0;width:100%;aspect-ratio:1026/700;pointer-events:none}
 .bubble>svg{display:block;width:100%;height:100%;pointer-events:none}
 .bubble>svg :is(path,ellipse){fill:var(--fill);stroke:var(--ink);pointer-events:none;cursor:pointer;opacity:0;transform:scale(.7);transform-box:fill-box;transform-origin:50% 50%;transition:opacity .2s ease,transform .2s ease}
 .bubble .b2{transition-delay:.3s}.bubble .b1{transition-delay:.2s}.bubble .shape{transition-delay:.1s}
 .bubble.open>svg :is(path,ellipse){opacity:1;transform:none;pointer-events:visiblePainted}
-/* The small bubble stays up as long as the agent writes: it never takes a click from what is under it. */
-.bubble.open.mini>svg :is(path,ellipse){pointer-events:none}
 .bubble.open .b2{transition-delay:0s}.bubble.open .b1{transition-delay:.13s}.bubble.open .shape{transition-delay:.26s}
-.say{position:absolute;left:44.25%;top:38%;transform:translate(-50%,-50%);display:flex;flex-direction:column;align-items:center;gap:calc(var(--u) * 22);pointer-events:none;opacity:0;transition:opacity .16s ease}
-.pet.left .say{transform:translate(-50%,-50%) scaleX(-1)}
+/* The content sits on the ellipse's centre (was 38%: a little below it), and needs its width said: absolutely placed with only a left offset, it would be squeezed past 55% of the box. */
+.say{position:absolute;left:44.25%;top:35.43%;width:max-content;--drop:0px;transform:translate(-50%,calc(-50% + var(--drop)));display:flex;flex-direction:column;align-items:center;gap:calc(var(--u) * 22);pointer-events:none;opacity:0;transition:opacity .16s ease,transform .18s cubic-bezier(.2,.7,.3,1)}
+.pet.left .say{transform:translate(-50%,calc(-50% + var(--drop))) scaleX(-1)}
+/* Without a line above it the panel sits a little lower: the status row, the widest, is its top one. */
+.say.low{--drop:calc(var(--u) * 26)}
+/* A line wrapped to two rows takes the status row's room. */
+.say.long .sess,.say.long .agents{display:none}
+.say.quote .panel{order:-1;margin-bottom:0}
+.say.quote .head{margin-bottom:0}
+.say.quote .act{font-size:calc(var(--u) * 56)}
+.say.quote .text.a{font-size:calc(var(--u) * 62)}
 .bubble.open .say{opacity:1;transition:opacity .16s ease .36s}
 .text{text-align:center;color:var(--text);line-height:1.15;white-space:nowrap}
 .text.a{font-size:calc(var(--u) * 66);font-weight:600;letter-spacing:.06em;white-space:normal;width:max-content;max-width:calc(var(--u) * 560);line-height:1.2;text-wrap:balance}
 .text.b{font-size:calc(var(--u) * 128);font-weight:800;line-height:1.05}
 .text[hidden]{display:none}
-@media (prefers-reduced-motion:reduce){.bubble{transition:none}}
-${readoutStyle}`;
+.say.notice .panel{display:none}
+.say.notice .text.a{font-size:calc(var(--u) * 63);line-height:1.4;white-space:pre-line;letter-spacing:0;overflow-wrap:anywhere}
+.say.both .text.a{font-size:calc(var(--u) * 58)}
+/* The word for her work is a line over the panel, at the size any line of hers takes there; the panel keeps its size under it. */
+.say.word .text.a{font-size:calc(var(--u) * 58)}
+${panelStyle}`;
 
 /** The fox widget's bubble geometry: one large ellipse with a tail and two small bubbles. */
 const bubbleMarkup = `<svg viewBox="0 0 1026 700" preserveAspectRatio="xMidYMid meet" aria-hidden="true">
@@ -103,6 +120,7 @@ export interface PetDrag {
 export interface PetDisplay {
   /** Applies settings and mood. False while the pet is off: she is hidden. */
   update(view: PetView): boolean;
+  notice(message:string):void;
   place(left: number, top: number, base: number): void;
   /** Mirrors the pet so she looks to the right (false) or the left (true). */
   face(left: boolean): void;
@@ -125,7 +143,7 @@ export interface PetDisplay {
  * pointer handling here is on the pet's own elements, plus one passive `pointermove` on the window
  * that makes the picture take the pointer only over its non-transparent pixels.
  */
-export function createPetDisplay(host: HTMLElement, drag: PetDrag, log: (message: string) => void): PetDisplay {
+export function createPetDisplay(host: HTMLElement, drag: PetDrag, log: (message: string) => void, details: () => void): PetDisplay {
   const report = (where: string) => (error: unknown) => log(`pet ${where}: ${String(error)}`);
   const guard = <A extends unknown[]>(where: string, action: (...args: A) => void) => (...args: A) => {
     try { action(...args); } catch (error) { report(where)(error); }
@@ -145,8 +163,12 @@ export function createPetDisplay(host: HTMLElement, drag: PetDrag, log: (message
   const q = <T extends Element>(selector: string) => pet.querySelector(selector) as T;
   const body = q<HTMLElement>(".body"), figure = q<HTMLElement>(".figure"), char = q<HTMLImageElement>(".char");
   const bubble = q<HTMLElement>(".bubble"), say = q<HTMLElement>(".say"), text = q<HTMLElement>(".text");
-  const readout = createReadout();
-  say.append(readout.element);
+  // The panel fits its rows into the bubble's ellipse, which is mirrored when she looks left.
+  const panel = createPanel(() => {
+    const rect = bubble.getBoundingClientRect();
+    return { left: rect.left, top: rect.top, width: rect.width, mirrored: flipped };
+  });
+  say.append(panel.element);
   const press = new Audio(), release = new Audio();
 
   let view: PetView | null = null;
@@ -156,12 +178,14 @@ export function createPetDisplay(host: HTMLElement, drag: PetDrag, log: (message
   let pointer: { x: number; y: number; moved: boolean; id: number } | null = null;
   /** The line she is saying, for BUBBLE_MS: a click's random line or a mood's announcement. */
   let said: { line: PetLine; from: "click" | PetMood } | null = null;
+  let reminder = "";
+  let reminderTimer: ReturnType<typeof setTimeout> | undefined;
   let saidTimer: ReturnType<typeof setTimeout> | undefined;
-  /** The reading the user closed by clicking the bubble: that turn's live figure, or its final one. */
-  let closed = "";
-  /** The pointer rests on her: the last exact figure comes back, until it leaves or a click closes it. */
+  /** The pointer rests on her: the last exact figure comes back, until it leaves. */
   let hovering = false;
-  let recallClosed = false;
+  /** The word said while conversations run, kept for as long as they do (pet-quotes.ts runningWord). */
+  let running: PetLine | null = null;
+
   let hoverTimer: ReturnType<typeof setTimeout> | undefined;
   let releaseTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -225,49 +249,57 @@ export function createPetDisplay(host: HTMLElement, drag: PetDrag, log: (message
     else play(release);
   }
 
-  const readingKey = (reading: PetTps) => `${reading.turn}:${reading.phase === "final" ? "final" : "live"}`;
-
   /**
-   * What the readout shows: the reading; else, while the pointer rests on her, the last exact
-   * figure; else how many conversations are running. Nothing with the readout off, while a click's
-   * line plays, or while a card waits for the user: her "!" badge must stay in sight then. A reading
-   * the user closed stays closed for the rest of its phase.
+   * What the panel reads: the reading; else, while the pointer rests on her, the last exact figure;
+   * else that conversations are running without a figure. Nothing with the readout off, or while a
+   * click's line plays on its own.
    */
   type Shown = { kind: "reading" | "recall"; tps: PetTps } | { kind: "busy"; count: number };
-  function content(): Shown | null {
-    const tps = view?.pet.enabled && view.pet.tps && view.mood !== "waiting" && said?.from !== "click" ? view.tps : null;
+  function content(up: boolean): Shown | null {
+    const tps = view?.pet.enabled && view.pet.tps && (up || said?.from !== "click") ? view.tps : null;
     if (!tps) return null;
-    if (tps.reading && closed !== readingKey(tps.reading)) return { kind: "reading", tps: tps.reading };
-    if (hovering && !recallClosed && tps.last) return { kind: "recall", tps: tps.last };
+    if (tps.reading) return { kind: "reading", tps: tps.reading };
+    if (hovering && tps.last) return { kind: "recall", tps: tps.last };
     return tps.busy > 0 ? { kind: "busy", count: tps.busy } : null;
   }
 
-  /**
-   * One bubble for both: a line, the readout, or a mood's line above the readout. The readout alone
-   * while the agent writes sits in the small bubble; the exact figure gets the full one.
-   */
   function renderBubble() {
-    const shown = content();
-    const line = said?.line ?? null;
-    const open = !!line || !!shown;
+    const up = !!view?.pet.enabled && waitingTotal(view.counts) > 0;
+    const quote = said?.from === "click";
+    const stats = !!view?.pet.enabled && view.pet.bubble && !!view.counts && !quote;
+    const shown = content(up);
+    // Drawn once per stretch of work. What she says (a click's line, a mood's) takes its place for as long as it plays.
+    running = runningWord(view?.pet.enabled === true && view.pet.bubble === true && RUNNING.has(view.mood), running);
+    const word = shown && !up ? running : null;
+    const alert = !!reminder && !quote;
+    say.classList.toggle("notice",alert);
+    const line = quote ? said!.line : alert ? {text:reminder,size:"A"} : up ? null : said?.line ?? word;
+    const open = !!line || !!shown || up || stats;
     text.hidden = !line;
     if (line) {
       text.textContent = line.text;
-      text.className = `text ${line.size === "A" || shown ? "a" : "b"}`;
+      text.className = `text ${line.size === "A" || shown || up ? "a" : "b"}`;
     }
-    say.classList.toggle("both", !!line && !!shown);
-    if (shown?.kind === "busy") readout.busy(shown.count);
-    else readout.show(shown?.tps ?? null, shown?.kind === "recall");
-    const mini = !line && (shown?.kind === "busy" || shown?.tps.phase !== "final");
-    if (open && !bubble.classList.contains("open")) {
-      // Pops up at its size instead of growing or shrinking into it.
-      bubble.style.transition = "none";
-      bubble.classList.toggle("mini", mini);
-      void bubble.offsetWidth;
-      bubble.style.transition = "";
-    } else if (open) bubble.classList.toggle("mini", mini);
+    // A line of hers over the panel makes the panel a size smaller; the word for her work does not.
+    say.classList.toggle("both", !!line && !!shown && line !== word);
+    say.classList.toggle("word", !!word && line === word);
+    say.classList.toggle("low", !line && (!!shown || up));
+    // The panel measures itself as it will be once in place, so the rows it does without are settled first.
+    say.classList.toggle("long", !!line && text.getBoundingClientRect().height > Number.parseFloat(getComputedStyle(text).fontSize) * 1.6);
+    say.classList.toggle("quote", quote);
+    panel.show({
+      agents: view?.agents,
+      badges: view?.badges,
+      stats, quote, hovering,
+      counts: view?.pet.enabled ? view.counts : null,
+      asking: up,
+      reading: shown?.kind === "reading" || shown?.kind === "recall" ? shown.tps : null,
+      busy: shown?.kind === "busy" ? shown.count : 0,
+      recall: shown?.kind === "recall",
+      speed: view?.pet.tps === true,
+    });
     bubble.classList.toggle("open", open);
-    // The readout tells she is busy, as her "···" badge would.
+    // The panel tells she is busy, as her "···" badge would.
     pet.classList.toggle("talking", open);
   }
   function hush() {
@@ -280,20 +312,12 @@ export function createPetDisplay(host: HTMLElement, drag: PetDrag, log: (message
     clearTimeout(saidTimer);
     saidTimer = setTimeout(guard("bubble", () => { said = null; renderBubble(); }), BUBBLE_MS);
   }
-  /** A click on the full bubble closes what it shows: the line, and the reading for the rest of its phase. */
-  function closeBubble() {
-    const shown = content();
-    if (shown?.kind === "reading") closed = readingKey(shown.tps);
-    if (shown?.kind === "recall") recallClosed = true;
-    hush();
-    renderBubble();
-  }
   function hover(on: boolean) {
     clearTimeout(hoverTimer);
     hoverTimer = setTimeout(guard("hover", () => {
       if (hovering === on) return;
       hovering = on;
-      if (!on) recallClosed = false;
+
       renderBubble();
     }), on ? HOVER_IN_MS : HOVER_OUT_MS);
   }
@@ -346,7 +370,7 @@ export function createPetDisplay(host: HTMLElement, drag: PetDrag, log: (message
   };
   on(figure, "pointerup", end);
   on(figure, "pointercancel", end);
-  on(bubble, "click", closeBubble);
+  on(bubble, "click", details);
 
   function update(next: PetView): boolean {
     const previous = view;
@@ -379,6 +403,12 @@ export function createPetDisplay(host: HTMLElement, drag: PetDrag, log: (message
   }
 
   return {
+    notice: guard("notice", (message:string) => {
+      clearTimeout(reminderTimer);
+      reminder=message;
+      renderBubble();
+      reminderTimer=setTimeout(()=>{reminder="";renderBubble()},6000);
+    }),
     update: (next) => {
       try { return update(next); } catch (error) { report("update")(error); return false; }
     },
@@ -388,6 +418,9 @@ export function createPetDisplay(host: HTMLElement, drag: PetDrag, log: (message
       s.left = `${left}px`;
       s.top = `${top}px`;
       s.setProperty("--u", `${base / 1026}px`);
+      // The page places her after it shows a state, so the panel first fits its rows to a box without a
+      // size: shown again here, it measures against the outline as it is.
+      if (view) renderBubble();
     }),
     face: guard("face", (left: boolean) => {
       flipped = left;
@@ -402,7 +435,8 @@ export function createPetDisplay(host: HTMLElement, drag: PetDrag, log: (message
     dispose: guard("dispose", () => {
       clearTimeout(saidTimer);
       clearTimeout(hoverTimer);
-      readout.dispose();
+      clearTimeout(reminderTimer);
+      panel.dispose();
       clearTimeout(releaseTimer);
       for (const remove of listeners.splice(0)) remove();
       host.remove();

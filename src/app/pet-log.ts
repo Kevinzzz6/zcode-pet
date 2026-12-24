@@ -25,10 +25,10 @@ interface LogTail {
 }
 
 /**
- * Starts at the end of today's file: the pet reflects what happens from now on, not a replay of
- * the day. A new day's file is read from its start; a file that shrank was replaced and is reread.
+ * Normally starts at EOF. A timestamp-aware consumer can request a bounded initial tail of
+ * today's file and, near midnight, yesterday's. The consumer filters timestamps itself.
  */
-export function createLogTail(dir: string, onLine: (line: string) => void): LogTail {
+export function createLogTail(dir: string, onLine: (line: string) => void, lookbackMs = 0): LogTail {
   let file: string | null = null;
   let offset = 0;
   /** Bytes after the last newline: a line ZCode is still writing. */
@@ -56,11 +56,11 @@ export function createLogTail(dir: string, onLine: (line: string) => void): LogT
     rest = Buffer.from(data.subarray(start));
   }
 
-  function drain(path: string) {
+  function drain(path: string, limit = MAX_READ) {
     const end = size(path);
     if (end === null) return;
     if (end < offset) restart(0, false);
-    if (end - offset > MAX_READ) restart(end - MAX_READ, true);
+    if (end - offset > limit) restart(end - limit, true);
     if (end === offset) return;
     const chunk = Buffer.alloc(end - offset);
     const fd = openSync(path, "r");
@@ -77,6 +77,14 @@ export function createLogTail(dir: string, onLine: (line: string) => void): LogT
     poll(now = new Date()) {
       const today = zcodeLogFile(dir, now);
       if (file === null) {
+        if (lookbackMs > 0) {
+          const previous = zcodeLogFile(dir, new Date(now.getTime() - lookbackMs));
+          if (previous !== today) drain(previous, 4 * MAX_READ);
+          restart(0, false);
+          file = today;
+          drain(today, 4 * MAX_READ);
+          return;
+        }
         file = today;
         restart(size(today) ?? 0, false);
         return;

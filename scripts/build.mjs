@@ -50,6 +50,19 @@ await build({
   format: "iife",
   platform: "browser",
 });
+await build({
+  ...common,
+  entryPoints: ["src/cli/report.ts"],
+  outfile: `${APP}/report.cjs`,
+  format: "cjs",
+});
+for (const [name, format] of [["preferences-preload","cjs"], ["preferences-page","iife"]]) {
+  await build({
+    ...common, entryPoints: [`src/app/${name}.ts`], platform:"browser", format,
+    outfile: `${APP}/${name}.${format==="cjs"?"cjs":"js"}`, external:["electron"],
+  });
+}
+for(const ext of ["html","css"])copyFileSync(`src/app/preferences.${ext}`,`${APP}/preferences.${ext}`);
 copyFileSync("src/app/pet-desktop.html", `${APP}/pet-desktop.html`);
 cpSync("pets", `${APP}/pets`, { recursive: true });
 
@@ -71,3 +84,12 @@ const marketplaceFile = "marketplace.json";
 const marketplace = JSON.parse(readFileSync(marketplaceFile, "utf8"));
 const listed = marketplace.plugins.map((plugin) => (plugin.name === "zcode-pet" ? { ...plugin, version } : plugin));
 writeFileSync(marketplaceFile, `${JSON.stringify({ ...marketplace, plugins: listed }, null, 2)}\n`);
+
+// For one-time migration from an already running, pre-bridge extension.
+await build({
+  ...common,
+  entryPoints: ["src/plugin/legacy-relay.ts"],
+  outfile: "dist/legacy-relay.cjs",
+  format: "cjs",
+  external: ["electron"],
+});

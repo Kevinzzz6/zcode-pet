@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createLineReader, encodeLink, LINK_LINE_MAX, parseLink, TAKEOVER_DELAY_MS, TAKEOVER_EXIT, TAKEOVER_TRIES } from "../src/shared/link.ts";
+import { createLineReader, encodeLink, LINK_LINE_MAX, parseLink } from "../src/shared/link.ts";
 
 const MAIN = "sess_143ad587-8312-4016-b752-befbcc65d8df";
 
@@ -57,12 +57,6 @@ test("a generate message carries final fields when they are plausible, and drops
   }, "empty and wrongly typed optional fields are left out");
   assert.equal(generate({ ...full, requestId: "r".repeat(201) }).requestId, undefined, "ids keep their 200 character limit");
   assert.equal(generate({ ...full, outputTokens: 0 }).outputTokens, 0, "zero tokens is a number the reader may need");
-});
-
-test("the takeover exit and its retry outlast a standalone holder's handover", () => {
-  assert.equal(TAKEOVER_EXIT, 75);
-  assert.equal(TAKEOVER_TRIES, 5);
-  assert.ok(TAKEOVER_DELAY_MS > 500, "the extension waits longer than main.ts's 500 ms handover");
 });
 
 test("a line split over chunks is joined; empty lines are skipped", () => {

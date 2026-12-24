@@ -1,17 +1,7 @@
-// What the plugin's extension tells the app, one JSON object per line on the app's stdin. The
-// extension runs inside ZCode's extension process and starts the app as its child; the app quits
-// when the pipe closes, so it never outlives ZCode. Pure, no node imports: both sides use it.
+// Newline-delimited events shared by the ZCode bridge and legacy relay.
 import type { GenerationEvent } from "./pet-tps.ts";
 
 export const LINK_VERSION = 1;
-
-/**
- * The app's exit code when another instance held the pet: the extension starts it again after
- * TAKEOVER_DELAY_MS, at most TAKEOVER_TRIES times, by which time a standalone holder has yielded.
- */
-export const TAKEOVER_EXIT = 75;
-export const TAKEOVER_DELAY_MS = 1000;
-export const TAKEOVER_TRIES = 5;
 
 export type LinkMessage =
   /** First line: the extension speaks this version. */
